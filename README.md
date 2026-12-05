@@ -1,4 +1,8 @@
-# MCPHub
+<p align="center">
+  <img src="src/MCPHub.App/Assets/mcphub.png" alt="MCPHub logo" width="96" height="96">
+</p>
+
+<h1 align="center">MCPHub</h1>
 
 **One app to install, run and update the MCPSharp servers — and one URL to point your AI client at.**
 
