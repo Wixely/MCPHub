@@ -440,3 +440,6 @@ The lock is an exclusive lock the operating system holds on `mcphub.lock` for as
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+The .NET 11 service health routes and integration-preserving deployment profile are
+documented in [Service runtime upgrades](docs/service-upgrade.md).

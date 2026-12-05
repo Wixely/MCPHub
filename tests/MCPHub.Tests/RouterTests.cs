@@ -20,6 +20,18 @@ namespace MCPHub.Tests;
 public sealed class RouterTests
 {
     [Fact]
+    public async Task Health_routes_do_not_require_a_model_key_or_authorize_model_requests()
+    {
+        using var fixture = new StoreFixture();
+        await using var router = await StartRouter(fixture.Store);
+        using var client = Client(router);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/ready")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/v1/models")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync("/health/ready", Json("{}"))).StatusCode);
+    }
+
+    [Fact]
     public void Routing_persists_and_global_changes_preserve_overrides()
     {
         using var fixture = new StoreFixture();

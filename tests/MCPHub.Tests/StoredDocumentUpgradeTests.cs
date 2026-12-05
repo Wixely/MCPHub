@@ -100,6 +100,23 @@ public sealed class StoredDocumentUpgradeTests : IDisposable
         Assert.Empty(store.GrantsFor("paused")!.Tools);
     }
 
+    [Fact]
+    public void Explicit_empty_grants_do_not_restore_legacy_permissions()
+    {
+        string hash = UserKeys.Hash("legacy-key-that-must-stay-disabled");
+        Write("permissions.json", $$"""
+            {"SchemaVersion":1,"AllowUnauthenticated":false,"Grants":[],
+             "Principals":[{"Id":"old","Name":"Old","KeyHash":"{{hash}}","Enabled":true,"Tools":["*"]}]}
+            """);
+        var users = new UserStore(Paths);
+        var store = new PermissionsStore(Paths, users);
+
+        Assert.Null(store.LoadError);
+        Assert.Empty(store.Snapshot.Grants);
+        Assert.Empty(users.Snapshot.Users);
+        Assert.Null(users.Resolve("legacy-key-that-must-stay-disabled"));
+    }
+
     /// <summary>Without somewhere to migrate to, the hub still comes up — granting nothing, which is
     /// the only safe direction for this to fail.</summary>
     [Fact]

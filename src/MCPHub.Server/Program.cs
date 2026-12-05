@@ -12,7 +12,31 @@ using Microsoft.Extensions.Hosting;
 // container decides for itself, which is which listeners come up and where.
 try
 {
+    if (args.Contains("--build-info", StringComparer.Ordinal))
+    {
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            version = typeof(ServerOptions).Assembly.GetName().Version?.ToString(),
+            sourceRevision = Environment.GetEnvironmentVariable("APPLICATION_SOURCE_REVISION") ?? "Not recorded",
+            buildId = Environment.GetEnvironmentVariable("APPLICATION_BUILD_ID") ?? "Not recorded",
+            runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
+        }));
+        return 0;
+    }
     var options = ServerOptions.FromEnvironment();
+    if (args.Contains("--healthcheck", StringComparer.Ordinal))
+    {
+        using var probe = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+        foreach (var listener in new[] { (Enabled: options.Proxy, Host: options.BindAddress, Port: options.Port),
+            (Enabled: options.Router, Host: options.RouterBindAddress, Port: options.RouterPort) }.Where(x => x.Enabled))
+        {
+            string address = listener.Host is "0.0.0.0" or "::" or "[::]" ? "127.0.0.1" : listener.Host;
+            try { if (!(await probe.GetAsync(new UriBuilder("http", address, listener.Port, "/health/ready").Uri)).IsSuccessStatusCode) return 1; }
+            catch (HttpRequestException) { return 1; }
+            catch (OperationCanceledException) { return 1; }
+        }
+        return 0;
+    }
     // Read before anything is built: a deployment that asked for an admin key and got it wrong stops here.
     var adminKey = AdminKey.FromEnvironment();
 

@@ -16,6 +16,25 @@ namespace MCPHub.Tests;
 /// </summary>
 public class ProxyHostIntegrationTests
 {
+    [Fact]
+    public async Task Health_routes_are_public_without_allowing_anonymous_MCP_or_health_posts()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var upstream = await StartInProcessUpstreamAsync(cts.Token);
+        var host = new ProxyHost(new ProxyHandlers(RegistryWith(upstream, ("svc", "echo"))), NullLoggerFactory.Instance,
+            new ProxyHostOptions { TenantAuthenticator = new StaticTenantAuthenticator(new Dictionary<string, string> { ["fixture-token"] = "fixture" }) });
+        await host.StartAsync("127.0.0.1", 0, cts.Token);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(host.EndpointUrl) };
+            Assert.Equal(System.Net.HttpStatusCode.OK, (await client.GetAsync("/health/live", cts.Token)).StatusCode);
+            Assert.Equal(System.Net.HttpStatusCode.OK, (await client.GetAsync("/health/ready", cts.Token)).StatusCode);
+            Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await client.GetAsync("/mcp", cts.Token)).StatusCode);
+            Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await client.PostAsync("/health/live", new StringContent(""), cts.Token)).StatusCode);
+        }
+        finally { await host.StopAsync(); }
+    }
+
     private static async Task<McpClient> ConnectAsync(ProxyHost host, string? token, CancellationToken cancellationToken)
     {
         var options = new HttpClientTransportOptions

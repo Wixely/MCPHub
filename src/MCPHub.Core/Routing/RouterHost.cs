@@ -196,6 +196,14 @@ public sealed class RouterHost : IAsyncDisposable
 
     private async Task HandleAsync(HttpContext context, CancellationToken shutdown)
     {
+        if (HttpMethods.IsGet(context.Request.Method) && context.Request.Path is { Value: "/health/live" or "/health/ready" })
+        {
+            bool live = context.Request.Path.Value == "/health/live";
+            bool ready = !shutdown.IsCancellationRequested;
+            context.Response.StatusCode = live || ready ? 200 : 503;
+            await context.Response.WriteAsJsonAsync(new { status = live ? "live" : ready ? "ready" : "not_ready" });
+            return;
+        }
         var header = context.Request.Headers.Authorization;
         RouterRoute? route = null;
         if (header.Count == 1 && AuthenticationHeaderValue.TryParse(header[0], out var auth) &&

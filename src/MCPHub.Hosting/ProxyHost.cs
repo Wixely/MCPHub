@@ -138,7 +138,14 @@ public sealed class ProxyHost
             app.Urls.Add($"http://{bindAddress}:{port}");
 
             if (_options.TenantAuthenticator is { } authenticator)
-                app.Use((context, next) => AuthenticateAsync(context, next, authenticator, _options.AllowAnonymous));
+                app.Use((context, next) =>
+                    HttpMethods.IsGet(context.Request.Method) && context.Request.Path is { Value: "/health/live" or "/health/ready" }
+                        ? next(context)
+                        : AuthenticateAsync(context, next, authenticator, _options.AllowAnonymous));
+
+            app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
+            app.MapGet("/health/ready", () => app.Lifetime.ApplicationStopping.IsCancellationRequested
+                ? Results.StatusCode(503) : Results.Ok(new { status = "ready" }) as IResult);
 
             app.MapMcp("/mcp");
 

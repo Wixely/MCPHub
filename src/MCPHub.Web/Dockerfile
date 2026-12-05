@@ -1,6 +1,6 @@
 # Built from the repository root:
 #   docker build -f src/MCPHub.Web/Dockerfile -t mcphub-console:local .
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.100-resolute AS build
 WORKDIR /source
 COPY global.json Directory.Build.props Directory.Build.targets Directory.Packages.props NuGet.config ./
 COPY src/MCPHub.Core/ src/MCPHub.Core/
@@ -10,7 +10,7 @@ COPY src/MCPHub.Web/ src/MCPHub.Web/
 RUN dotnet publish src/MCPHub.Web/MCPHub.Web.csproj -c Release -o /out \
     --no-self-contained -p:UseAppHost=false -p:DebugType=none -p:DebugSymbols=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute AS runtime
 WORKDIR /app
 COPY --from=build /out/ ./
 

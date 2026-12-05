@@ -7,7 +7,7 @@
       "type": "coreclr",
       "request": "launch",
       "preLaunchTask": "build",
-      "program": "${workspaceFolder}/src/MCPHub.App/bin/Debug/net10.0/MCPHub.dll",
+      "program": "${workspaceFolder}/src/MCPHub.App/bin/Debug/net11.0/MCPHub.dll",
       "args": [],
       "cwd": "${workspaceFolder}/src/MCPHub.App",
       "console": "internalConsole",
@@ -19,7 +19,7 @@
       "type": "coreclr",
       "request": "launch",
       "preLaunchTask": "build headless router",
-      "program": "${workspaceFolder}/samples/HeadlessRouter/bin/Debug/net10.0/HeadlessRouter.dll",
+      "program": "${workspaceFolder}/samples/HeadlessRouter/bin/Debug/net11.0/HeadlessRouter.dll",
       "cwd": "${workspaceFolder}/samples/HeadlessRouter",
       "env": {
         "MCPHUB_ROUTER_CONFIG": "${workspaceFolder}/samples/HeadlessRouter/router.example.json",
@@ -35,7 +35,7 @@
       "type": "coreclr",
       "request": "launch",
       "preLaunchTask": "build headless hub",
-      "program": "${workspaceFolder}/src/MCPHub.Server/bin/Debug/net10.0/MCPHub.Server.dll",
+      "program": "${workspaceFolder}/src/MCPHub.Server/bin/Debug/net11.0/MCPHub.Server.dll",
       "cwd": "${workspaceFolder}/src/MCPHub.Server",
       "env": {
         "MCPHUB_CONFIG_DIR": "${workspaceFolder}/artifacts/dev/hub/config",
@@ -60,7 +60,7 @@
       "type": "coreclr",
       "request": "launch",
       "preLaunchTask": "build console",
-      "program": "${workspaceFolder}/src/MCPHub.Web/bin/Debug/net10.0/MCPHub.Web.dll",
+      "program": "${workspaceFolder}/src/MCPHub.Web/bin/Debug/net11.0/MCPHub.Web.dll",
       "cwd": "${workspaceFolder}/src/MCPHub.Web",
       "env": {
         "ASPNETCORE_ENVIRONMENT": "Development",
@@ -81,7 +81,7 @@
       "type": "coreclr",
       "request": "launch",
       "preLaunchTask": "build console",
-      "program": "${workspaceFolder}/src/MCPHub.Web/bin/Debug/net10.0/MCPHub.Web.dll",
+      "program": "${workspaceFolder}/src/MCPHub.Web/bin/Debug/net11.0/MCPHub.Web.dll",
       "cwd": "${workspaceFolder}/src/MCPHub.Web",
       "env": {
         "ASPNETCORE_ENVIRONMENT": "Development",

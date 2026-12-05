@@ -26,17 +26,16 @@ public sealed class PermissionsStore : IWritablePermissions
         _path = Path.Combine(paths.SettingsDirectory, "permissions.json");
         try
         {
-            var stored = File.Exists(_path)
-                ? JsonSerializer.Deserialize(File.ReadAllText(_path), PermissionsJsonContext.Default.PermissionsConfiguration)
+            string? contents = File.Exists(_path) ? File.ReadAllText(_path) : null;
+            var stored = contents is not null
+                ? JsonSerializer.Deserialize(contents, PermissionsJsonContext.Default.PermissionsConfiguration)
                   ?? new PermissionsConfiguration()
                 : new PermissionsConfiguration();
-
-            // A property absent from the file arrives null, not at its initialiser: the source-generated
-            // reader does not run those. So a document written before grants existed has none at all, and
-            // null here would be a crash on the way to the first page.
+            using JsonDocument? document = contents is null ? null : JsonDocument.Parse(contents);
+            bool legacy = document is not null && !document.RootElement.TryGetProperty("Grants", out _);
             _current = stored with
             {
-                Grants = stored.Grants is null
+                Grants = legacy || stored.Grants is null
                     ? users is null ? [] : PermissionsUserMigration.Migrate(_path, users)
                     : stored.Grants,
             };

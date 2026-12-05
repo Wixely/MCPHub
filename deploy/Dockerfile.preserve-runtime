@@ -1,0 +1,23 @@
+# Supply the existing immutable image when it contains deployment-owned helpers or startup scripts.
+ARG EXISTING_IMAGE
+FROM mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112 AS build
+WORKDIR /source
+COPY . .
+ARG APPLICATION_PROJECT=src/MCPHub.Server/MCPHub.Server.csproj
+RUN dotnet publish "$APPLICATION_PROJECT" -c Release -o /publish --no-self-contained -p:UseAppHost=false -p:DebugType=none -p:DebugSymbols=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute@sha256:529e320c926237e4e65460db697c580d8f83c0c573bb340e6846a7e8d46cb8bf AS dotnet-runtime
+FROM ${EXISTING_IMAGE}
+USER root
+# Merge runtimes so existing framework-dependent integration processes keep their runtime.
+COPY --from=dotnet-runtime /usr/share/dotnet/ /usr/share/dotnet/
+RUN test ! -L /app && test -f /app/MCPHub.Server.dll && rm -rf /app && mkdir /app
+COPY --from=build /publish/ /app/
+ARG SOURCE_REVISION=not-recorded
+ARG SOURCE_DIGEST=not-recorded
+ENV DOTNET_VERSION=11.0.0 ASPNET_VERSION=11.0.0 APPLICATION_SOURCE_REVISION=$SOURCE_REVISION APPLICATION_BUILD_ID=$SOURCE_DIGEST
+WORKDIR /app
+ARG RUNTIME_USER=1654
+USER ${RUNTIME_USER}
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 CMD ["dotnet", "MCPHub.Server.dll", "--healthcheck"]
+# Keep the existing entrypoint, command, helpers and integration supervisor unchanged.
