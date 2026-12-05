@@ -1,0 +1,350 @@
+@page "/users"
+@inherits HubPage
+
+<PageTitle>Users · MCPHub Console</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Users</h1>
+        <p class="muted">Who may reach this hub. One key per user works on the proxy and the Model Router alike; what it may do is set on <a href="permissions">Permissions</a>.</p>
+    </div>
+    <button @onclick="ReloadAsync" disabled="@Busy">Refresh</button>
+</header>
+
+<HubProblem Error="Error" />
+<KeyReveal Issued="_issued" OnDismiss="() => _issued = null" />
+
+@if (_message is not null)
+{
+    <div class="callout good">@_message</div>
+}
+
+@if (Client is not null && !Offers(HubTools.UsersList))
+{
+    <Unavailable What="Managing users" Switch="MCPHUB_ADMINISTRATION_ENABLED" Grant="users__*" />
+}
+else if (_list is not null)
+{
+    @if (_list.LoadError is { } loadError)
+    {
+        <div class="callout bad">
+            <div><strong>Users are not loaded:</strong> @loadError</div>
+            <div class="remedy">No user's key works, and nothing here will save until the users document is repaired. The file is left as it is.</div>
+        </div>
+    }
+    @if (_adminKey)
+    {
+        <div class="callout admin-key">
+            You are signed in with the <strong>admin key</strong> (<code>MCPHUB_ADMIN_KEY</code>). It belongs to the deployment, not to a user
+            here, so it is not listed below and cannot be rotated or suspended on this page. It reaches every tool the deployment
+            has switched on, the <code>hub__</code> tools included, whatever the grants say.
+        </div>
+    }
+    @if (_status is { AllowUnauthenticated: true } && _list.Users.Length > 0)
+    {
+        <div class="callout warn">
+            <div><strong>These users do nothing yet.</strong></div>
+            <div>Everyone is let in, so anything reaching this hub gets every tool whether it is a user or not. Require a key below to make these users count.</div>
+        </div>
+    }
+
+    @if (_status is not null || _administration is not null)
+    {
+        <section class="card wide access">
+            @if (_status is not null)
+            {
+                var canSwitch = _status.Editable && Offers(HubTools.PermissionsSetAllowUnauthenticated) && !Busy;
+                <div class="label">Who gets in</div>
+                <fieldset class="choices" @key="_accessVersion" disabled="@(!canSwitch)">
+                    <label>
+                        <input type="radio" name="access" checked="@_status.AllowUnauthenticated"
+                               @onchange="() => AskAccess(allowEveryone: true)" />
+                        <span><strong>Let everyone in — no key needed</strong>
+                            <span class="muted small">Anything that can reach this hub gets every tool except the <code>hub__</code> ones.</span></span>
+                    </label>
+                    <label>
+                        <input type="radio" name="access" checked="@(!_status.AllowUnauthenticated)"
+                               @onchange="() => AskAccess(allowEveryone: false)" />
+                        <span><strong>Require a key (per-user permissions)</strong>
+                            <span class="muted small">Every program needs a user's key, on the proxy and the Model Router alike, and gets only what it is granted on <a href="permissions">Permissions</a>.</span></span>
+                    </label>
+                </fieldset>
+                @if (!_status.Editable)
+                {
+                    <div class="muted small">Policy is mounted read-only on this hub; change it in the deployment instead.</div>
+                }
+                else if (!Offers(HubTools.PermissionsSetAllowUnauthenticated))
+                {
+                    <div class="muted small">Changing this needs <code>@HubTools.PermissionsSetAllowUnauthenticated</code>.</div>
+                }
+            }
+
+            @if (_administration is { } admin)
+            {
+                var locked = admin.PinnedBy is not null || !Offers(HubTools.SetSettings) || Busy;
+                <div class="admin-switch">
+                    <label @key="_adminVersion">
+                        <input type="checkbox" checked="@admin.Value" disabled="@locked"
+                               @onchange="e => AskAdministration(e.Value is true)" />
+                        <strong>@(string.IsNullOrWhiteSpace(admin.Label) ? "Let users manage this hub" : admin.Label)</strong>
+                    </label>
+                    <div class="muted small">
+                        @(string.IsNullOrWhiteSpace(admin.Description)
+                            ? "Offers the users__, permissions__ and hub__ tools to users granted them. The admin key has them regardless."
+                            : admin.Description)
+                        A user with them can grant itself anything.
+                    </div>
+                    @if (admin.PinnedBy is { } pinned)
+                    {
+                        <div class="pinned small">Set by <code>@pinned</code>. Locked here; change it in the environment MCPHub runs with.</div>
+                    }
+                    else if (!Offers(HubTools.SetSettings))
+                    {
+                        <div class="muted small">Changing this needs <code>@HubTools.SetSettings</code>.</div>
+                    }
+                </div>
+            }
+        </section>
+    }
+
+    @if (!_list.Editable)
+    {
+        <div class="callout warn">Users are mounted read-only on this hub; change them in the deployment instead.</div>
+    }
+    else if (Offers(HubTools.UsersCreate))
+    {
+        <form class="inline-form" @onsubmit="CreateAsync">
+            <input placeholder="New user's name, e.g. an agent's nickname" @bind="_newName" maxlength="100" />
+            <button type="submit" class="primary" disabled="@(Busy || string.IsNullOrWhiteSpace(_newName))">Add user</button>
+        </form>
+    }
+
+    <table class="grid">
+        <thead><tr><th>Name</th><th>Id</th><th>Key</th><th>State</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var user in _list.Users)
+            {
+                var mine = IsMine(user);
+                <tr class="@(user.Enabled ? null : "dim")">
+                    <td>
+                        @if (_renaming == user.Id)
+                        {
+                            <form class="inline-form" @onsubmit="() => RenameAsync(user)">
+                                <input @bind="_renameTo" maxlength="100" />
+                                <button type="submit" disabled="@(Busy || string.IsNullOrWhiteSpace(_renameTo))">Save</button>
+                                <button type="button" @onclick="() => _renaming = null">Cancel</button>
+                            </form>
+                        }
+                        else
+                        {
+                            <strong>@user.Name</strong>
+                            @if (mine) { <span class="badge">you</span> }
+                        }
+                    </td>
+                    <td><code>@user.Id</code></td>
+                    <td><code class="muted">@user.KeyFingerprint…</code></td>
+                    <td><span class="badge @(user.Enabled ? "good" : "muted")">@(user.Enabled ? "Enabled" : "Suspended")</span></td>
+                    <td class="row-actions">
+                        @if (_list.Editable)
+                        {
+                            <button disabled="@(!Offers(HubTools.UsersRename))" @onclick="() => { _renaming = user.Id; _renameTo = user.Name; }">Rename</button>
+                            <button disabled="@(!Offers(HubTools.UsersRotateKey))"
+                                    @onclick="@(() => Ask($"Issue a new key for {user.Name}? The old key stops working everywhere at once." + (mine ? " It is the key you are signed in with: you will need the new one to sign in again." : ""), "Rotate key", false, () => RotateAsync(user)))">Rotate key</button>
+                            @if (user.Enabled)
+                            {
+                                <button disabled="@(!Offers(HubTools.UsersSetEnabled))"
+                                        @onclick="@(() => Ask($"Suspend {user.Name}? Its key stops working until it is restored." + (mine ? " That is you: this console will lose access." : ""), "Suspend", true, () => SetEnabledAsync(user, false)))">Suspend</button>
+                            }
+                            else
+                            {
+                                <button disabled="@(!Offers(HubTools.UsersSetEnabled))" @onclick="() => SetEnabledAsync(user, true)">Restore</button>
+                            }
+                            <button class="danger" disabled="@(!Offers(HubTools.UsersDelete))"
+                                    @onclick="@(() => Ask($"Delete {user.Name}? Its key is retired and its tool grants and Router route are dropped. This cannot be undone." + (mine ? " That is you: this console will lose access." : ""), "Delete", true, () => DeleteAsync(user)))">Delete</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (_list.Users.Length == 0)
+    {
+        <p class="muted">No users yet. Add one to get a key. Until there are, and a key is required, anyone who can reach the hub can use it.</p>
+    }
+}
+
+<Confirm Question="@_question" ConfirmLabel="@_confirmLabel" Danger="_danger" OnConfirm="ConfirmAsync" OnCancel="CancelAsk" />
+
+@code {
+    private UserList? _list;
+    private PermissionsStatus? _status;
+    private HubSwitch? _administration;
+    private bool _adminKey;
+
+    // Bumped to re-create a radio or checkbox the browser moved before a Confirm was cancelled.
+    private int _accessVersion;
+    private int _adminVersion;
+    private UserKeyIssued? _issued;
+    private string? _message;
+    private string _newName = string.Empty;
+    private string? _renaming;
+    private string _renameTo = string.Empty;
+
+    private string? _question;
+    private string _confirmLabel = "Confirm";
+    private bool _danger;
+    private Func<Task>? _pending;
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        _list = client.Has(HubTools.UsersList) ? await client.CallAsync<UserList>(HubTools.UsersList) : null;
+        _status = client.Has(HubTools.PermissionsStatus) ? await client.CallAsync<PermissionsStatus>(HubTools.PermissionsStatus) : null;
+
+        _administration = null;
+        if (client.Has(HubTools.Settings))
+        {
+            try
+            {
+                var settings = await client.CallAsync<HubSettingsView>(HubTools.Settings);
+                _administration = settings.Switches.FirstOrDefault(s => s.Name == "administration");
+            }
+            catch (HubToolException)
+            {
+                // The rest of the page does not depend on it; leave the switch off the page.
+            }
+        }
+
+        // A key that got in but is no user's can only be the admin key — the one other way past the hub's
+        // authenticator. (A users document that failed to load lists nobody, so check that it loaded.)
+        _adminKey = _list is { LoadError: null } list
+                    && Session.Fingerprint.Length > 0
+                    && list.Users.All(u => u.KeyFingerprint != Session.Fingerprint);
+    }
+
+    private void CancelAsk()
+    {
+        _question = null;
+        _pending = null;
+        _accessVersion++;
+        _adminVersion++;
+    }
+
+    private void AskAccess(bool allowEveryone)
+    {
+        if (_status is null || _status.AllowUnauthenticated == allowEveryone)
+            return;
+
+        if (allowEveryone)
+        {
+            Ask("Let everyone in again? Any program that can reach this hub gets every tool (except the hub__ ones) with no key at all. "
+                + "Your users and their grants are kept, but none of it is checked while this is on.",
+                "Let everyone in", true, () => SetAllowUnauthenticatedAsync(true));
+            return;
+        }
+
+        var users = _list?.Users.Count(u => u.Enabled) ?? 0;
+        var consequence = users == 0
+            ? "There are no enabled users yet, so nothing will be able to reach this hub until you add one and put its key in that program's MCP configuration."
+            : $"Anything not set up as one of these {users} enabled user(s), with that user's key in its MCP configuration, stops working immediately.";
+        var self = Session.Fingerprint.Length == 0
+            ? " This console signed in without a key, so it loses access too; sign in again with a user's key or the admin key."
+            : "";
+        Ask("Require a key? Every program using this hub must then present a user's key — on the proxy and the Model Router alike. "
+            + consequence + self,
+            "Require a key", false, () => SetAllowUnauthenticatedAsync(false));
+    }
+
+    private async Task AskAdministration(bool on)
+    {
+        if (on)
+        {
+            await SetAdministrationAsync(true);
+            return;
+        }
+
+        var mine = _list?.Users.Any(IsMine) == true;
+        Ask("Stop letting users manage this hub? Users who sign in here with a user key lose the users, permissions and hub tools; the admin key keeps them."
+            + (mine ? " That includes you: you are signed in with a user key, so this console will lose this page." : ""),
+            "Turn it off", true, () => SetAdministrationAsync(false));
+    }
+
+    private Task SetAllowUnauthenticatedAsync(bool allowed) => RunAsync(async client =>
+    {
+        _issued = null;
+        try
+        {
+            _message = (await client.CallAsync<PermissionsChange>(HubTools.PermissionsSetAllowUnauthenticated, new { allowed })).Message;
+            await client.RefreshToolsAsync();
+            await LoadAsync(client);
+        }
+        finally
+        {
+            _accessVersion++;
+        }
+    });
+
+    private Task SetAdministrationAsync(bool on) => RunAsync(async client =>
+    {
+        _issued = null;
+        try
+        {
+            _message = (await client.CallAsync<HubAdminChange>(HubTools.SetSettings, new { switches = new Dictionary<string, bool> { ["administration"] = on } })).Message;
+            // The switch decides which tools this console is offered.
+            await client.RefreshToolsAsync();
+            await LoadAsync(client);
+        }
+        finally
+        {
+            _adminVersion++;
+        }
+    });
+
+    private bool IsMine(UserSummary user) => Session.Fingerprint.Length > 0 && user.KeyFingerprint == Session.Fingerprint;
+
+    private void Ask(string question, string label, bool danger, Func<Task> action)
+    {
+        _question = question;
+        _confirmLabel = label;
+        _danger = danger;
+        _pending = action;
+    }
+
+    private async Task ConfirmAsync()
+    {
+        var action = _pending;
+        _question = null;
+        _pending = null;
+        if (action is not null)
+            await action();
+    }
+
+    private Task CreateAsync() => RunAsync(async client =>
+    {
+        _message = null;
+        _issued = await client.CallAsync<UserKeyIssued>(HubTools.UsersCreate, new { name = _newName.Trim() });
+        _newName = string.Empty;
+        await LoadAsync(client);
+    });
+
+    private Task RotateAsync(UserSummary user) => RunAsync(async client =>
+    {
+        _message = null;
+        _issued = await client.CallAsync<UserKeyIssued>(HubTools.UsersRotateKey, new { user = user.Id });
+        await LoadAsync(client);
+    });
+
+    private Task RenameAsync(UserSummary user) => Change(HubTools.UsersRename, new { user = user.Id, name = _renameTo.Trim() },
+        () => _renaming = null);
+
+    private Task SetEnabledAsync(UserSummary user, bool enabled) => Change(HubTools.UsersSetEnabled, new { user = user.Id, enabled });
+
+    private Task DeleteAsync(UserSummary user) => Change(HubTools.UsersDelete, new { user = user.Id });
+
+    private Task Change(string tool, object arguments, Action? after = null) => RunAsync(async client =>
+    {
+        _issued = null;
+        _message = (await client.CallAsync<UserChange>(tool, arguments)).Message;
+        after?.Invoke();
+        await LoadAsync(client);
+    });
+}

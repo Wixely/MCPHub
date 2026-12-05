@@ -17,12 +17,20 @@ public enum AgentRunMode
 
 /// <summary>
 /// Static description of the DaggerAgent product — a Wixely LLM agent that drives the MCPSharp suite
-/// through MCPHub's proxy. It is distributed like the MCP servers
-/// (<c>DaggerAgent-{os}-x64-{flavor}-v{ver}.zip</c>), but the executable is <c>dagger[.exe]</c> and the
-/// config is <c>appsettings.json</c>, so it reuses the catalog-entry machinery via those overrides.
+/// through MCPHub's proxy. It is distributed much like the MCP servers, but the executable is
+/// <c>dagger[.exe]</c> and the config is <c>appsettings.json</c>, so it reuses the catalog-entry
+/// machinery via those overrides.
+///
+/// <para>From v1.17.0 each release carries a build per .NET version, named
+/// <c>DaggerAgent-{framework}-{os}-x64-{flavor}-v{ver}.zip</c>; MCPHub installs the
+/// <see cref="TargetFramework"/> one. Earlier releases have a single build named
+/// <c>DaggerAgent-{os}-x64-{flavor}-v{ver}.zip</c>, which is the fallback.</para>
 /// </summary>
 public static class DaggerAgent
 {
+    /// <summary>The .NET build of DaggerAgent that MCPHub installs.</summary>
+    public const string TargetFramework = "net11.0";
+
     /// <summary>Default port <c>dagger serve</c> listens on.</summary>
     public const int DefaultServePort = 5090;
 
@@ -48,5 +56,10 @@ public static class DaggerAgent
         DefaultPort: DefaultServePort,
         EnvPrefix: "DAGGER_",
         ExecutableBaseName: "dagger",
-        ConfigFileNameOverride: "appsettings.json");
+        ConfigFileNameOverride: "appsettings.json",
+        AssetFileNameOverride: static (os, flavor, tag) =>
+            $"DaggerAgent-{TargetFramework}-{os}-x64-{flavor}-v{tag.TrimStart('v')}.zip")
+    {
+        LegacyAssetFileName = static (os, flavor, tag) => $"DaggerAgent-{os}-x64-{flavor}-v{tag.TrimStart('v')}.zip",
+    };
 }

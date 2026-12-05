@@ -1,0 +1,20 @@
+.callout.admin-key { border-left-color: var(--accent); background: var(--accent-soft); }
+
+.access { display: flex; flex-direction: column; gap: 10px; margin: 0 0 18px; }
+
+.choices { border: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.choices label {
+    display: flex; align-items: flex-start; gap: 10px; cursor: pointer;
+    padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+}
+.choices label:hover { background: var(--hover); }
+.choices label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.choices input { margin-top: 3px; flex: none; }
+.choices label > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.choices[disabled] label { cursor: default; }
+
+.admin-switch { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.admin-switch label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.admin-switch .small { margin-left: 24px; }
+
+.pinned { font-weight: 600; color: var(--warn); }

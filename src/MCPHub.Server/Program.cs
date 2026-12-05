@@ -1,4 +1,6 @@
 using MCPHub.Core.Infrastructure;
+using MCPHub.Core.Settings;
+using MCPHub.Core.Users;
 using MCPHub.Hub;
 using MCPHub.Server;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,6 +13,8 @@ using Microsoft.Extensions.Hosting;
 try
 {
     var options = ServerOptions.FromEnvironment();
+    // Read before anything is built: a deployment that asked for an admin key and got it wrong stops here.
+    var adminKey = AdminKey.FromEnvironment();
 
     var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
     {
@@ -19,13 +23,19 @@ try
     });
 
     builder.Services.AddSingleton<IAppPaths>(new ContainerPaths());
+    builder.Services.AddSingleton(adminKey);
     HubComposition.ConfigureHub(builder.Services);
     builder.Services.AddSingleton(options);
+    builder.Services.AddSingleton<IHubDeployment, ServerDeployment>();
     builder.Services.AddHostedService<HubLifetime>();
     builder.Services.AddWindowsService(o => o.ServiceName = "MCPHub");
     builder.Services.AddSystemd();
 
     using var host = builder.Build();
+    if (adminKey.IsConfigured)
+        Console.WriteLine($"An admin key is set ({AdminKey.Variable} / {AdminKey.FileVariable}): it reaches the proxy with every tool.");
+    if (adminKey.IsShort)
+        Console.WriteLine($"WARNING: the admin key is shorter than {AdminKey.MinimumLength} characters. Allowed only because this is the Development environment.");
     await host.RunAsync();
     return 0;
 }

@@ -14,7 +14,8 @@ public enum ConfigFileOutcome
 }
 
 /// <summary>The resolved path for a config file, and how it got there.</summary>
-public readonly record struct ConfigFileResolution(string? Path, ConfigFileOutcome Outcome)
+/// <param name="Problem">When nothing can be opened, why — in words fit to show the user.</param>
+public readonly record struct ConfigFileResolution(string? Path, ConfigFileOutcome Outcome, string? Problem = null)
 {
     /// <summary>True when there is a real file on disk to hand to an editor.</summary>
     public bool Exists => Outcome is not ConfigFileOutcome.Missing && Path is not null;
@@ -88,6 +89,52 @@ public static class ConfigFileResolver
         catch (UnauthorizedAccessException)
         {
             return new ConfigFileResolution(example, ConfigFileOutcome.Existing);
+        }
+    }
+
+    /// <summary>
+    /// Resolve a file located by <see cref="ServiceConfigLocator"/>. The file the service actually reads
+    /// is the only one ever opened or created: when it does not exist, the shipped template is copied to
+    /// <em>that</em> path (or renamed, when the path is the template's own default location), and when
+    /// there is no template either the result says so rather than opening some other file.
+    /// </summary>
+    /// <param name="installFolder">Where the shipped <c>.example</c> template is looked for.</param>
+    public static ConfigFileResolution Resolve(ConfigFileLocation location, string installFolder)
+    {
+        ArgumentNullException.ThrowIfNull(location);
+        if (location.Problem is not null || location.Path is null)
+            return new ConfigFileResolution(null, ConfigFileOutcome.Missing,
+                location.Problem ?? $"Where {location.FileName} lives could not be worked out.");
+
+        var target = location.Path;
+        if (File.Exists(target))
+            return new ConfigFileResolution(target, ConfigFileOutcome.Existing);
+
+        var targetFolder = System.IO.Path.GetDirectoryName(target)!;
+        var besideTarget = System.IO.Path.Combine(targetFolder, ExampleFileNameFor(System.IO.Path.GetFileName(target)));
+        var shipped = System.IO.Path.Combine(installFolder, ExampleFileNameFor(location.FileName));
+        var template = File.Exists(besideTarget) ? besideTarget : File.Exists(shipped) ? shipped : null;
+        if (template is null)
+            return new ConfigFileResolution(null, ConfigFileOutcome.Missing,
+                $"{target} does not exist ({location.Source}), and there is no template to create it from.");
+
+        try
+        {
+            Directory.CreateDirectory(targetFolder);
+            // The template beside the target is that file's own; anything else is the shipped one, which
+            // other entries (or a later reset to the default) may still need.
+            if (string.Equals(template, besideTarget, StringComparison.OrdinalIgnoreCase))
+                File.Move(template, target);
+            else
+                File.Copy(template, target);
+            return new ConfigFileResolution(target, ConfigFileOutcome.CreatedFromExample);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return File.Exists(target)
+                ? new ConfigFileResolution(target, ConfigFileOutcome.Existing)
+                : new ConfigFileResolution(null, ConfigFileOutcome.Missing,
+                    $"{target} does not exist and could not be created from {System.IO.Path.GetFileName(template)}: {ex.Message}");
         }
     }
 

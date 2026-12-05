@@ -1,0 +1,32 @@
+.access { margin: 0 0 16px; display: flex; flex-direction: column; gap: 8px; }
+.access label { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.search input { flex: 1; min-width: 0; max-width: 520px; }
+.search { flex-wrap: wrap; }
+
+.recipe-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+
+.recipe {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-wrap: anywhere;
+}
+.recipe:hover { border-color: var(--line-strong); }
+.recipe-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--text-strong); }
+.recipe-rule { white-space: pre-line; }
+.recipe-rule .arrow { color: var(--accent-ink); font-weight: 700; margin: 0 4px; }
+.recipe-notes { white-space: pre-line; }
+.recipe-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+.recipe-editor { margin: 0 0 8px; border-top-color: var(--accent); }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field-head { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
+.field input { width: 100%; }
+.field textarea { font-family: inherit; resize: vertical; }
+.count { color: var(--muted); font-size: 12px; font-weight: 400; }
+.count.over { color: var(--bad); font-weight: 600; }

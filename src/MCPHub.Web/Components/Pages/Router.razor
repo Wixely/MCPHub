@@ -1,0 +1,623 @@
+@page "/router"
+@inherits HubPage
+@inject IJSRuntime JS
+
+<PageTitle>Model Router · MCPHub Console</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Model Router</h1>
+        <p class="muted">One model endpoint. Choose which users may use it and where their requests go.</p>
+    </div>
+    <button @onclick="ReloadAsync" disabled="@Busy">Refresh</button>
+</header>
+
+<HubProblem Error="Error" />
+
+@if (_message is not null)
+{
+    <div class="callout good">@_message</div>
+}
+
+@if (Client is not null && !Offers(HubTools.Router))
+{
+    <Unavailable What="The Model Router" Switch="MCPHUB_ADMINISTRATION_ENABLED" Grant="hub__*" />
+}
+else if (_status is { } status)
+{
+    @if (status.LoadError is { } loadError)
+    {
+        <div class="callout bad">
+            <div>The Router's configuration did not load: @loadError</div>
+            <div class="remedy">Nothing here will save until it does. The file is left as it is.</div>
+        </div>
+    }
+    @if (status.Warning is { } warning)
+    {
+        <div class="callout warn">
+            <div><strong>The Router always needs a key.</strong> @warning</div>
+            <div class="remedy">Give each caller a user and key on <a href="users">Users</a>.</div>
+        </div>
+    }
+    @if (status.LastRejection is { } rejected)
+    {
+        <div class="callout warn">A key was last rejected @Ago(rejected). A caller is using a key the hub does not know, or one whose user has no route here.</div>
+    }
+
+    @* ---- listener ---- *@
+    <section class="card wide listener">
+        <div class="split">
+            <div>
+                <div class="label">Listener</div>
+                <div class="state">
+                    <span class="badge @(status.Running ? "good" : "muted")">@(status.Running ? "Running" : "Stopped")</span>
+                    @if (status.Running)
+                    {
+                        <code class="endpoint">@status.EndpointUrl</code>
+                        <button disabled="@string.IsNullOrEmpty(status.EndpointUrl)" @onclick="CopyUrlAsync">@(_copied ? "Copied" : "Copy URL")</button>
+                    }
+                </div>
+                @if (status.LastError is { } lastError)
+                {
+                    <div class="bad-text">@lastError</div>
+                }
+            </div>
+            <div class="actions">
+                @if (status.Running)
+                {
+                    <button disabled="@(Busy || !Offers(HubTools.RouterListener))" @onclick="@(() => ListenerAsync("stop"))">Stop</button>
+                }
+                else
+                {
+                    <button class="primary" disabled="@(Busy || !Offers(HubTools.RouterListener))" @onclick="@(() => ListenerAsync("start"))">Start</button>
+                }
+            </div>
+        </div>
+
+        <p class="muted small">Point a user at this address, using its key as the API key.</p>
+
+        @if (status.ListenerPin is { } pin)
+        {
+            <div class="listener-form">
+                <label class="field"><span>Bind address</span><input value="@status.ConfiguredBindAddress" readonly /></label>
+                <label class="field port"><span>Port</span><input value="@status.ConfiguredPort" readonly /></label>
+                <label class="check"><input type="checkbox" checked="@status.StartOnLaunch" disabled /> Start when MCPHub launches</label>
+            </div>
+            <div class="muted small">Set by the deployment: <code>@pin.Value</code> (@pin.Source)</div>
+        }
+        else
+        {
+            <form class="listener-form" @onsubmit="ApplyListenerAsync">
+                <label class="field">
+                    <span>Bind address</span>
+                    <input @bind="_bind" placeholder="127.0.0.1" />
+                </label>
+                <div class="presets">
+                    <button type="button" @onclick="@(() => _bind = "127.0.0.1")">This machine</button>
+                    <button type="button" @onclick="@(() => _bind = "0.0.0.0")">All interfaces</button>
+                </div>
+                <label class="field port">
+                    <span>Port</span>
+                    <input type="number" min="1" max="65535" @bind="_port" />
+                </label>
+                <label class="check"><input type="checkbox" @bind="_startOnLaunch" /> Start when MCPHub launches</label>
+                <button type="submit" class="primary" disabled="@(Busy || !Offers(HubTools.RouterListener) || string.IsNullOrWhiteSpace(_bind))">Apply</button>
+            </form>
+            @if (status.Running && (!string.Equals(status.ConfiguredBindAddress, status.BindAddress, StringComparison.OrdinalIgnoreCase) || status.ConfiguredPort != status.Port))
+            {
+                <div class="muted small">Still listening on @status.BindAddress:@status.Port; the saved address is @status.ConfiguredBindAddress:@status.ConfiguredPort. Apply to move it.</div>
+            }
+        }
+    </section>
+
+    @* ---- global default ---- *@
+    <h2>Global default</h2>
+    <form class="inline-form default-form" @onsubmit="SetDefaultAsync">
+        <select @bind="_defaultId">
+            <option value="">No default output</option>
+            @foreach (var output in status.Outputs)
+            {
+                <option value="@output.Id">@output.Name</option>
+            }
+        </select>
+        <button type="submit" disabled="@(Busy || !Offers(HubTools.RouterSetDefault) || _defaultId == (status.DefaultOutputId ?? ""))">Apply default</button>
+    </form>
+    <p class="muted small">Where users go unless given their own output. With no default, a user without an output of its own is refused.</p>
+
+    @* ---- outputs ---- *@
+    <h2>Model outputs</h2>
+    <div class="toolbar">
+        <button class="primary" disabled="@(Busy || !Offers(HubTools.RouterSaveOutput))" @onclick="NewOutput">Add output</button>
+        <button disabled="@(Busy || status.Outputs.Length == 0 || !Offers(HubTools.RouterTestOutput))" @onclick="TestAllAsync">Test all</button>
+    </div>
+    <p class="muted small">Where model requests go. Test asks an output for its model list; it generates nothing and costs nothing.</p>
+
+    @if (_output is { Id: null })
+    {
+        @OutputEditor
+    }
+
+    @if (status.Outputs.Length == 0)
+    {
+        <p class="muted">No outputs yet. Add an output to connect a model provider.</p>
+    }
+    else
+    {
+        <table class="grid">
+            <thead><tr><th>Name</th><th>API base URL</th><th>Model</th><th>Key</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var output in status.Outputs)
+                {
+                    <tr>
+                        <td>
+                            <strong>@output.Name</strong>
+                            @if (output.Id == status.DefaultOutputId) { <span class="badge">default</span> }
+                            @if (_tests.TryGetValue(output.Id, out var test))
+                            {
+                                <div class="test small @(test.Succeeded ? "ok" : "failed")">
+                                    @(test.Succeeded ? "Reachable" : "Failed"): @test.Summary
+                                    @if (test.ModelCount is { } models) { <span> · @models @(models == 1 ? "model" : "models")</span> }
+                                    @if (test.ElapsedMilliseconds > 0) { <span class="muted"> · @test.ElapsedMilliseconds.ToString("0") ms</span> }
+                                </div>
+                            }
+                            else if (_testing == output.Id)
+                            {
+                                <div class="muted small">Testing…</div>
+                            }
+                        </td>
+                        <td><code class="url">@output.BaseUrl</code></td>
+                        <td>@if (string.IsNullOrWhiteSpace(output.Model)) { <span class="muted">agents choose</span> } else { <code>@output.Model</code> }</td>
+                        <td><span class="badge @(output.HasKey ? "good" : "muted")">@(output.HasKey ? "key stored" : "no key")</span></td>
+                        <td class="row-actions">
+                            <button disabled="@(Busy || !Offers(HubTools.RouterTestOutput))" @onclick="() => TestAsync(output)">Test</button>
+                            <button disabled="@(Busy || !Offers(HubTools.RouterSaveOutput))" @onclick="() => EditOutput(output)">Edit</button>
+                        </td>
+                    </tr>
+                    @if (_output?.Id == output.Id)
+                    {
+                        <tr class="editor-row">
+                            <td colspan="5">@OutputEditor</td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    }
+
+    @* ---- users ---- *@
+    <h2>Users</h2>
+    <div class="toolbar">
+        <button class="primary" disabled="@(Busy || !Offers(HubTools.RouterSetRoute) || (_users is not null && UnroutedUsers.Count == 0))" @onclick="NewRoute">Give a user access</button>
+        @if (_users is not null && UnroutedUsers.Count == 0)
+        {
+            <span class="muted small">@(_users.Length == 0 ? "There are no users yet." : "Every user already has access.") <a href="users">Add a user</a> first.</span>
+        }
+    </div>
+    <p class="muted small">Users allowed to use this endpoint, each with the key it already holds.</p>
+
+    @if (_route is { IsNew: true })
+    {
+        @RouteEditor
+    }
+
+    @if (status.Routes.Length == 0)
+    {
+        <p class="muted">No user may use the Router yet.</p>
+    }
+    else
+    {
+        <table class="grid">
+            <thead><tr><th>User</th><th>State</th><th>Route</th><th>Activity</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var route in status.Routes)
+                {
+                    <tr class="@(route.UserExists && route.UserEnabled ? null : "dim")">
+                        <td>
+                            <strong>@(route.UserExists ? route.UserName : $"(missing user {route.UserId})")</strong>
+                            <div class="muted small"><code>@route.UserId</code></div>
+                        </td>
+                        <td>
+                            @if (!route.UserExists) { <span class="badge bad">Missing</span> }
+                            else if (!route.UserEnabled) { <span class="badge muted">Suspended</span> }
+                            else { <span class="badge good">Enabled</span> }
+                        </td>
+                        <td>@RouteText(route)</td>
+                        <td class="muted">
+                            @if (route.LastConnected is { } seen)
+                            {
+                                @($"Last connected {Ago(seen)} · {route.RequestCount} {(route.RequestCount == 1 ? "request" : "requests")}")
+                            }
+                            else
+                            {
+                                @("Never connected")
+                            }
+                        </td>
+                        <td class="row-actions">
+                            <button disabled="@(Busy || !Offers(HubTools.RouterSetRoute))" @onclick="() => EditRoute(route)">Edit</button>
+                        </td>
+                    </tr>
+                    @if (_route is { IsNew: false } editing && editing.UserId == route.UserId)
+                    {
+                        <tr class="editor-row">
+                            <td colspan="5">@RouteEditor</td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    }
+}
+
+<Confirm Question="@_question" ConfirmLabel="@_confirmLabel" Danger="true" OnConfirm="ConfirmAsync" OnCancel="() => _question = null" />
+
+@code {
+    private HubRouterStatus? _status;
+    private UserSummary[]? _users;
+    private string? _message;
+    private bool _copied;
+
+    private string _bind = string.Empty;
+    private int _port;
+    private bool _startOnLaunch;
+    private string _defaultId = string.Empty;
+
+    private readonly Dictionary<string, HubRouterTest> _tests = new(StringComparer.Ordinal);
+    private string? _testing;
+
+    private OutputDraft? _output;
+    private RouteDraft? _route;
+
+    private string? _question;
+    private string _confirmLabel = "Remove";
+    private Func<Task>? _pending;
+
+    private sealed class OutputDraft
+    {
+        public string? Id { get; init; }
+        public string Name { get; set; } = string.Empty;
+        public string BaseUrl { get; set; } = string.Empty;
+        public string Model { get; set; } = string.Empty;
+        public string ApiKey { get; set; } = string.Empty;
+        public bool ClearKey { get; set; }
+        public bool HasKey { get; init; }
+    }
+
+    private sealed class RouteDraft
+    {
+        public bool IsNew { get; init; }
+        public string UserId { get; set; } = string.Empty;
+        public string OutputId { get; set; } = string.Empty;
+    }
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        if (!client.Has(HubTools.Router))
+        {
+            _status = null;
+            return;
+        }
+
+        _status = await client.CallAsync<HubRouterStatus>(HubTools.Router);
+        _users = client.Has(HubTools.UsersList)
+            ? (await client.CallAsync<UserList>(HubTools.UsersList)).Users
+            : null;
+
+        _bind = _status.ConfiguredBindAddress;
+        _port = _status.ConfiguredPort;
+        _startOnLaunch = _status.StartOnLaunch;
+        _defaultId = _status.DefaultOutputId ?? string.Empty;
+        _copied = false;
+
+        // Results for outputs that no longer exist are dropped; the rest stay until retested.
+        var outputs = _status.Outputs;
+        foreach (var stale in _tests.Keys.Where(id => outputs.All(o => o.Id != id)).ToList())
+            _tests.Remove(stale);
+    }
+
+    private static string Ago(DateTimeOffset when)
+    {
+        var ago = DateTimeOffset.UtcNow - when;
+        return ago switch
+        {
+            { TotalSeconds: < 10 } => "just now",
+            { TotalMinutes: < 1 } => $"{ago.TotalSeconds:0}s ago",
+            { TotalHours: < 1 } => $"{ago.TotalMinutes:0}m ago",
+            { TotalDays: < 1 } => $"{ago.TotalHours:0}h ago",
+            { TotalDays: < 7 } => $"{ago.TotalDays:0}d ago",
+            _ => "on " + when.ToLocalTime().ToString("d"),
+        };
+    }
+
+    private string OutputName(string? id) =>
+        _status?.Outputs.FirstOrDefault(o => o.Id == id)?.Name ?? $"(missing output {id})";
+
+    private string RouteText(HubRouterRoute route)
+    {
+        if (route.OutputId is { Length: > 0 } assigned)
+            return "Assigned output → " + OutputName(assigned);
+        return _status?.DefaultOutputId is { Length: > 0 } fallback
+            ? "Global default → " + OutputName(fallback)
+            : "No destination";
+    }
+
+    private void Ask(string question, string label, Func<Task> action)
+    {
+        _question = question;
+        _confirmLabel = label;
+        _pending = action;
+    }
+
+    private async Task ConfirmAsync()
+    {
+        var action = _pending;
+        _question = null;
+        _pending = null;
+        if (action is not null)
+            await action();
+    }
+
+    private Task Change(string tool, object? arguments, Action? after = null) => RunAsync(async client =>
+    {
+        _message = (await client.CallAsync<HubAdminChange>(tool, arguments)).Message;
+        after?.Invoke();
+        await LoadAsync(client);
+    });
+
+    // ---- listener -------------------------------------------------------------------------------
+
+    private async Task CopyUrlAsync()
+    {
+        if (_status is { EndpointUrl.Length: > 0 } status)
+            _copied = await JS.InvokeAsync<bool>("mcphubConsole.copy", status.EndpointUrl);
+    }
+
+    private Task ListenerAsync(string action) => Change(HubTools.RouterListener, new { action });
+
+    private Task ApplyListenerAsync() => Change(HubTools.RouterListener, new
+    {
+        action = "apply",
+        bind_address = _bind.Trim(),
+        port = _port,
+        start_on_launch = _startOnLaunch,
+    });
+
+    private Task SetDefaultAsync() => Change(HubTools.RouterSetDefault,
+        new { id = string.IsNullOrEmpty(_defaultId) ? null : _defaultId });
+
+    // ---- outputs --------------------------------------------------------------------------------
+
+    private void NewOutput()
+    {
+        _message = null;
+        _output = new OutputDraft();
+    }
+
+    private void EditOutput(HubRouterOutput output)
+    {
+        _message = null;
+        _output = new OutputDraft
+        {
+            Id = output.Id,
+            Name = output.Name,
+            BaseUrl = output.BaseUrl,
+            Model = output.Model ?? string.Empty,
+            HasKey = output.HasKey,
+        };
+    }
+
+    private Task SaveOutputAsync() => RunAsync(async client =>
+    {
+        if (_output is not { } draft)
+            return;
+        var saved = await client.CallAsync<HubRouterOutput>(HubTools.RouterSaveOutput, new
+        {
+            id = draft.Id,
+            name = draft.Name.Trim(),
+            base_url = draft.BaseUrl.Trim(),
+            model = string.IsNullOrWhiteSpace(draft.Model) ? null : draft.Model.Trim(),
+            api_key = draft.ClearKey || string.IsNullOrWhiteSpace(draft.ApiKey) ? null : draft.ApiKey.Trim(),
+            clear_key = draft.ClearKey,
+        });
+        _message = draft.Id is null ? $"Output '{saved.Name}' was added." : $"Output '{saved.Name}' was saved.";
+        _tests.Remove(saved.Id);
+        _output = null;
+        await LoadAsync(client);
+    });
+
+    /// <summary>Why an output cannot be removed yet: the hub refuses while anything routes to it.</summary>
+    private string? InUse(string id)
+    {
+        var routed = _status?.Routes.Count(r => r.OutputId == id) ?? 0;
+        var isDefault = _status?.DefaultOutputId == id;
+        if (!isDefault && routed == 0)
+            return null;
+        var users = $"{routed} {(routed == 1 ? "user is" : "users are")} assigned to it";
+        var what = isDefault && routed > 0 ? "It is the global default and " + users
+            : isDefault ? "It is the global default"
+            : char.ToUpperInvariant(users[0]) + users[1..];
+        return what + ": change that before removing it.";
+    }
+
+    private void AskRemoveOutput()
+    {
+        if (_output is not { Id: { } id } draft)
+            return;
+        Ask($"Remove the output '{draft.Name}'? Its stored key is deleted with it.",
+            "Remove", () => Change(HubTools.RouterRemoveOutput, new { id }, () => _output = null));
+    }
+
+    private Task TestAsync(HubRouterOutput output) => RunAsync(async client =>
+    {
+        await TestOneAsync(client, output);
+    });
+
+    private Task TestAllAsync() => RunAsync(async client =>
+    {
+        foreach (var output in _status?.Outputs ?? [])
+            await TestOneAsync(client, output);
+    });
+
+    private async Task TestOneAsync(HubClient client, HubRouterOutput output)
+    {
+        _tests.Remove(output.Id);
+        _testing = output.Id;
+        StateHasChanged();
+        try
+        {
+            _tests[output.Id] = await client.CallAsync<HubRouterTest>(HubTools.RouterTestOutput, new { id = output.Id });
+        }
+        catch (HubToolException ex)
+        {
+            _tests[output.Id] = new HubRouterTest { OutputId = output.Id, Succeeded = false, Summary = ex.Reason };
+        }
+        finally
+        {
+            _testing = null;
+            StateHasChanged();
+        }
+    }
+
+    private RenderFragment OutputEditor => __builder =>
+    {
+        if (_output is not { } draft)
+            return;
+        <form class="editor router-editor" @onsubmit="SaveOutputAsync">
+            <div class="label">@(draft.Id is null ? "New output" : "Edit output")</div>
+            <div class="fields">
+                <label class="field">
+                    <span>Name</span>
+                    <input @bind="draft.Name" @bind:event="oninput" placeholder="Local model" maxlength="100" />
+                </label>
+                <label class="field">
+                    <span>API base URL (include /v1 if required)</span>
+                    <input @bind="draft.BaseUrl" @bind:event="oninput" placeholder="http://localhost:8000/v1" />
+                </label>
+                <label class="field">
+                    <span>Model sent to provider (optional)</span>
+                    <input @bind="draft.Model" placeholder="Leave blank to use whatever model the user asks for" />
+                    <span class="muted small">Applies to users routed here. Setting it assigns nobody.</span>
+                </label>
+                <label class="field">
+                    <span>Upstream key (optional)</span>
+                    <input type="password" autocomplete="new-password" @bind="draft.ApiKey" disabled="@draft.ClearKey"
+                           placeholder="@(draft.HasKey ? "Blank keeps the stored key" : "The provider's API key, if it needs one")" />
+                    <span class="muted small">Never shown again once saved.</span>
+                </label>
+            </div>
+            @if (draft.HasKey)
+            {
+                <label class="check"><input type="checkbox" @bind="draft.ClearKey" /> Clear the stored key on save</label>
+            }
+            <div class="actions">
+                <button type="submit" class="primary" disabled="@(Busy || string.IsNullOrWhiteSpace(draft.Name) || string.IsNullOrWhiteSpace(draft.BaseUrl))">Save</button>
+                <button type="button" disabled="@Busy" @onclick="() => _output = null">Cancel</button>
+                @if (draft.Id is not null)
+                {
+                    <button type="button" class="danger" disabled="@(Busy || !Offers(HubTools.RouterRemoveOutput) || InUse(draft.Id) is not null)" @onclick="AskRemoveOutput">Remove this output</button>
+                }
+            </div>
+            @if (draft.Id is not null && InUse(draft.Id) is { } inUse)
+            {
+                <p class="muted small">@inUse</p>
+            }
+        </form>
+    };
+
+    // ---- routes ---------------------------------------------------------------------------------
+
+    private List<UserSummary> UnroutedUsers =>
+        _users is null || _status is null
+            ? []
+            : _users.Where(u => _status.Routes.All(r => r.UserId != u.Id)).ToList();
+
+    private string RouteUserName(string userId)
+    {
+        var route = _status?.Routes.FirstOrDefault(r => r.UserId == userId);
+        if (route is not { UserExists: true })
+            return $"(missing user {userId})";
+        var name = route.UserName ?? userId;
+        return route.UserEnabled ? name : name + " (suspended)";
+    }
+
+    private void NewRoute()
+    {
+        _message = null;
+        _route = new RouteDraft { IsNew = true, UserId = UnroutedUsers.FirstOrDefault()?.Id ?? string.Empty };
+    }
+
+    private void EditRoute(HubRouterRoute route)
+    {
+        _message = null;
+        _route = new RouteDraft { IsNew = false, UserId = route.UserId, OutputId = route.OutputId ?? string.Empty };
+    }
+
+    private Task SaveRouteAsync()
+    {
+        if (_route is not { } draft)
+            return Task.CompletedTask;
+        return Change(HubTools.RouterSetRoute,
+            new { user = draft.UserId.Trim(), output = string.IsNullOrEmpty(draft.OutputId) ? null : draft.OutputId },
+            () => _route = null);
+    }
+
+    private void AskRemoveRoute()
+    {
+        if (_route is not { IsNew: false } draft)
+            return;
+        var name = _status?.Routes.FirstOrDefault(r => r.UserId == draft.UserId)?.UserName ?? draft.UserId;
+        Ask($"Take Router access away from {name}? It keeps its key and its tools; only models are taken away.",
+            "Remove access", () => Change(HubTools.RouterRemoveRoute, new { user = draft.UserId }, () => _route = null));
+    }
+
+    private RenderFragment RouteEditor => __builder =>
+    {
+        if (_route is not { } draft)
+            return;
+        <form class="editor router-editor" @onsubmit="SaveRouteAsync">
+            <div class="label">@(draft.IsNew ? "Give a user access" : "Edit access")</div>
+            <div class="fields">
+                <label class="field">
+                    <span>User</span>
+                    @if (!draft.IsNew)
+                    {
+                        @* The route belongs to this user; to move access to someone else, remove it and give it anew. *@
+                        <input value="@RouteUserName(draft.UserId)" readonly />
+                    }
+                    else if (_users is not null)
+                    {
+                        <select @bind="draft.UserId">
+                            @foreach (var user in UnroutedUsers)
+                            {
+                                <option value="@user.Id">@user.Name@(user.Enabled ? "" : " (suspended)")</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        <input @bind="draft.UserId" @bind:event="oninput" placeholder="User id" />
+                        <span class="muted small">This key cannot list users, so type the user's id as shown on the Users page.</span>
+                    }
+                </label>
+                <label class="field">
+                    <span>Output</span>
+                    <select @bind="draft.OutputId">
+                        <option value="">Use global default</option>
+                        @foreach (var output in _status?.Outputs ?? [])
+                        {
+                            <option value="@output.Id">@output.Name</option>
+                        }
+                    </select>
+                </label>
+            </div>
+            <p class="muted small">The user keeps the key it already has.</p>
+            <div class="actions">
+                <button type="submit" class="primary" disabled="@(Busy || string.IsNullOrWhiteSpace(draft.UserId))">Save</button>
+                <button type="button" disabled="@Busy" @onclick="() => _route = null">Cancel</button>
+                @if (!draft.IsNew)
+                {
+                    <button type="button" class="danger" disabled="@(Busy || !Offers(HubTools.RouterRemoveRoute))" @onclick="AskRemoveRoute">Remove access</button>
+                }
+            </div>
+        </form>
+    };
+}

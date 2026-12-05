@@ -1,0 +1,20 @@
+@* A whole area of the console the hub does not offer to this user, and how to turn it on. *@
+<div class="callout warn">
+    <div><strong>@What</strong> is not available to the key you signed in with.</div>
+    <div class="remedy">
+        The hub offers it when <code>@Switch</code> is on and your user is granted <code>@Grant</code>.
+        A hub that issues keys grants nothing by default. The deployment's admin key
+        (<code>MCPHUB_ADMIN_KEY</code>) gets everything except features the deployment switched off.
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public string What { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public string Switch { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public string Grant { get; set; } = string.Empty;
+}

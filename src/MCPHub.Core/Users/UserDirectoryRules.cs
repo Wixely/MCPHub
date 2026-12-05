@@ -34,6 +34,11 @@ public static class UserDirectoryRules
                 throw new ArgumentException("Each user needs its own non-empty id.");
             }
 
+            if (string.Equals(user.Id, AdminKey.TenantId, StringComparison.Ordinal))
+            {
+                throw new ArgumentException($"The user id '{AdminKey.TenantId}' is reserved for the admin key.");
+            }
+
             if (user.Name is null || user.Name.Length > 128 || user.Name.Any(char.IsControl))
             {
                 throw new ArgumentException("A user name must be short and printable.");

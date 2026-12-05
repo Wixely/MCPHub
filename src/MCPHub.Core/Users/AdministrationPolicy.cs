@@ -52,19 +52,19 @@ public sealed class AdministrationPolicy : IToolAuthorization, IToolAuthorizatio
     public string? OverrideSource => EnvironmentFlag.Describe(EnabledVariable, _environment(EnabledVariable));
 
     /// <inheritdoc />
-    public bool IsToolVisible(TenantContext tenant, string serverKey, string exposedToolName) => IsAllowed(serverKey);
+    public bool IsToolVisible(TenantContext tenant, string serverKey, string exposedToolName) => IsAllowed(tenant, serverKey);
 
     /// <inheritdoc />
-    public bool IsCallAllowed(TenantContext tenant, string serverKey, string exposedToolName) => IsAllowed(serverKey);
+    public bool IsCallAllowed(TenantContext tenant, string serverKey, string exposedToolName) => IsAllowed(tenant, serverKey);
 
     /// <inheritdoc />
     public ToolDenial? Explain(TenantContext tenant, string serverKey, string exposedToolName) =>
-        IsAllowed(serverKey)
+        IsAllowed(tenant, serverKey)
             ? null
             : new ToolDenial
             {
                 Code = AdministrationOffCode,
-                Reason = "Administering this hub through the proxy is off, so no users__ or permissions__ "
+                Reason = "Administering this hub through the proxy is off, so no users__, permissions__ or hub__ "
                          + "tool is available.",
                 Remedy = $"Set {EnabledVariable}=true, or turn it on in MCPHub's settings.",
                 PinnedBy = OverrideSource,
@@ -72,7 +72,10 @@ public sealed class AdministrationPolicy : IToolAuthorization, IToolAuthorizatio
 
     /// <summary>Answers only for its own provider key and allows every other server's tools, which is
     /// what lets feature policies stack without knowing about each other.</summary>
-    private bool IsAllowed(string serverKey) =>
-        serverKey is not (UserToolProvider.ProviderKey or PermissionsToolProvider.ProviderKey)
-        || AdministrationEnabled;
+    // The deployment's admin key administers whatever this switch says: defining one is the explicit
+    // opt-in this switch otherwise stands for.
+    private bool IsAllowed(TenantContext tenant, string serverKey) =>
+        serverKey is not (UserToolProvider.ProviderKey or PermissionsToolProvider.ProviderKey or Administration.HubAdmin.ProviderKey)
+        || AdministrationEnabled
+        || AdminKey.IsAdmin(tenant);
 }

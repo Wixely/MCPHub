@@ -14,7 +14,7 @@ public class AgentTests
         Assert.Equal("dagger.exe", e.ExecutableFileName(isWindows: true));
         Assert.Equal("dagger", e.ExecutableFileName(isWindows: false));
         Assert.Equal("appsettings.json", e.ConfigFileName);
-        Assert.Equal("DaggerAgent-win-x64-self-contained-v1.1.1.zip", e.AssetFileName("win", "self-contained", "v1.1.1"));
+        Assert.Equal("DaggerAgent-net11.0-win-x64-self-contained-v1.17.0.zip", e.AssetFileName("win", "self-contained", "v1.17.0"));
         Assert.Equal("https://api.github.com/repos/Wixely/DaggerAgent/releases/latest", e.LatestReleaseApiUrl);
     }
 

@@ -29,10 +29,86 @@
       "console": "integratedTerminal"
     },
     {
+      // A throwaway headless hub for the console to manage: its own config and data under artifacts/dev,
+      // on 15800 rather than 5800, so it never touches the desktop hub or its settings.
+      "name": "Run/Debug MCPHub headless (dev hub)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build headless hub",
+      "program": "${workspaceFolder}/src/MCPHub.Server/bin/Debug/net10.0/MCPHub.Server.dll",
+      "cwd": "${workspaceFolder}/src/MCPHub.Server",
+      "env": {
+        "MCPHUB_CONFIG_DIR": "${workspaceFolder}/artifacts/dev/hub/config",
+        "MCPHUB_DATA_DIR": "${workspaceFolder}/artifacts/dev/hub/data",
+        "MCPHUB_PROXY_BIND": "127.0.0.1",
+        "MCPHUB_PROXY_PORT": "15800",
+        "MCPHUB_ROUTER_ENABLED": "false",
+        "MCPHUB_ADMINISTRATION_ENABLED": "true",
+        "MCPHUB_AGENT_MANAGEMENT_ENABLED": "true",
+        "MCPHUB_AGENT_MANAGEMENT_CONTROL": "true",
+        "MCPHUB_AGENT_MANAGEMENT_INSTALL": "true",
+        "MCPHUB_AGENT_MANAGEMENT_UPDATE_CHECKS": "true",
+        // Sign in to the console with this. Dev only: a key this short is accepted only in Development.
+        "DOTNET_ENVIRONMENT": "Development",
+        "MCPHUB_ADMIN_KEY": "admin"
+      },
+      "console": "integratedTerminal"
+    },
+    {
+      // The web console against the dev hub above; opens the browser once it is listening.
+      "name": "Run/Debug MCPHub Console (dev hub)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build console",
+      "program": "${workspaceFolder}/src/MCPHub.Web/bin/Debug/net10.0/MCPHub.Web.dll",
+      "cwd": "${workspaceFolder}/src/MCPHub.Web",
+      "env": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ASPNETCORE_URLS": "http://127.0.0.1:15880",
+        "MCPHUB_URL": "http://127.0.0.1:15800/mcp",
+        "MCPHUB_WEB_KEYS_DIR": "${workspaceFolder}/artifacts/dev/console-keys"
+      },
+      "serverReadyAction": {
+        "action": "openExternally",
+        "pattern": "Now listening on:\\s+(https?://\\S+)"
+      },
+      "console": "integratedTerminal"
+    },
+    {
+      // The web console against the hub already running on this machine (the desktop app's proxy on 5800).
+      // It manages that hub for real: whatever the key you sign in with is granted.
+      "name": "Run/Debug MCPHub Console (local hub on 5800)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build console",
+      "program": "${workspaceFolder}/src/MCPHub.Web/bin/Debug/net10.0/MCPHub.Web.dll",
+      "cwd": "${workspaceFolder}/src/MCPHub.Web",
+      "env": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ASPNETCORE_URLS": "http://127.0.0.1:15880",
+        "MCPHUB_URL": "http://127.0.0.1:5800/mcp",
+        "MCPHUB_WEB_KEYS_DIR": "${workspaceFolder}/artifacts/dev/console-keys"
+      },
+      "serverReadyAction": {
+        "action": "openExternally",
+        "pattern": "Now listening on:\\s+(https?://\\S+)"
+      },
+      "console": "integratedTerminal"
+    },
+    {
       // Attach to an already-running MCPHub.exe (e.g. one started via `dotnet run`).
       "name": "Attach to MCPHub",
       "type": "coreclr",
       "request": "attach"
+    }
+  ],
+  "compounds": [
+    {
+      // Hub and console together; stopping either stops both.
+      "name": "MCPHub Console + dev hub",
+      "configurations": ["Run/Debug MCPHub headless (dev hub)", "Run/Debug MCPHub Console (dev hub)"],
+      "preLaunchTask": "build headless hub and console",
+      "stopAll": true
     }
   ]
 }

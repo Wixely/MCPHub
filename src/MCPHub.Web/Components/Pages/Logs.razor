@@ -1,0 +1,481 @@
+@page "/logs"
+@inherits HubPage
+@implements IAsyncDisposable
+@using System.Text
+@using System.Text.RegularExpressions
+@inject IJSRuntime JS
+
+<PageTitle>Logs · MCPHub Console</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Logs</h1>
+        <p class="muted">
+            What the proxy and each managed server have written this session. Logs are kept in memory only,
+            the last @(_sources?.Capacity.ToString("N0") ?? "few thousand") lines per source, and are gone when the hub restarts.
+        </p>
+    </div>
+    <button @onclick="RefreshAsync" disabled="@Busy">Refresh</button>
+</header>
+
+<HubProblem Error="Error" />
+
+@if (_message is not null)
+{
+    <div class="callout @(_messageGood ? "good" : "warn")">@_message</div>
+}
+
+@if (Client is not null && (!Offers(HubTools.Logs) || !Offers(HubTools.ReadLog)))
+{
+    <Unavailable What="Logs" Switch="MCPHUB_ADMINISTRATION_ENABLED" Grant="hub__*" />
+}
+else if (_sources is not null)
+{
+    @if (_selected is null)
+    {
+        <p class="muted empty">
+            Nothing has written any output yet. Servers appear here once they have written something this session;
+            logs are kept in memory, the last @_sources.Capacity.ToString("N0") lines per source.
+        </p>
+    }
+    else
+    {
+        <div class="log-toolbar">
+            <label class="source">
+                <span class="muted">Source</span>
+                <select value="@_selected" @onchange="SelectAsync" aria-label="Log source">
+                    @foreach (var name in SourceNames())
+                    {
+                        <option value="@name">@name</option>
+                    }
+                </select>
+            </label>
+            <form class="filter" @onsubmit="ApplyFilterNowAsync">
+                <input type="search" placeholder="Show only lines containing…" aria-label="Filter"
+                       @bind="_filter" @bind:event="oninput" @bind:after="FilterTyped" />
+            </form>
+            <label class="live" title="Fetch new lines every 2 seconds while this page is open">
+                <input type="checkbox" checked="@_live" @onchange="LiveChangedAsync" /> Live
+            </label>
+            <div class="log-actions">
+                <button @onclick="CopyAsync" disabled="@(Busy || _log is null || _log.Lines.Length == 0)">Copy</button>
+                <button @onclick="DownloadAsync" disabled="@(Busy || _log is null || _log.Lines.Length == 0)">Download</button>
+                <button class="danger" disabled="@(Busy || !Offers(HubTools.ClearLog))"
+                        @onclick="@(() => _question = $"Clear the {_selected} log? The lines are dropped from the hub's memory for everyone; new output keeps arriving.")">Clear</button>
+            </div>
+        </div>
+
+        @if (!_sources.Sources.Any(s => string.Equals(s.Name, _selected, StringComparison.OrdinalIgnoreCase)))
+        {
+            <p class="muted note">@_selected has not written anything this session. Lines show here as soon as it does.</p>
+        }
+
+        <div class="log-view" @ref="_view" role="log" aria-live="off">
+            @if (_log is not null)
+            {
+                @foreach (var line in _log.Lines)
+                {
+                    <div class="log-line"><span class="time">@line.Time.ToString("HH:mm:ss.fff")</span><span class="stream @StreamClass(line.Stream)">@StreamMarker(line.Stream)</span><span class="text">@line.Text</span></div>
+                }
+                @if (_log.Lines.Length == 0)
+                {
+                    <div class="muted placeholder">@(_appliedFilter.Length > 0 ? $"No line contains \"{_appliedFilter}\"." : "This log is empty.")</div>
+                }
+            }
+        </div>
+
+        @if (_log is not null)
+        {
+            <p class="muted count">
+                Showing @_log.Lines.Length.ToString("N0") of @_log.Total.ToString("N0") lines@(_appliedFilter.Length > 0 ? $" (only those containing \"{_appliedFilter}\")" : "")@(_log.Truncated ? "; older matches are not shown" : "").
+                @if (!_live) { <span> Live updates are paused.</span> }
+            </p>
+        }
+    }
+}
+
+<Confirm Question="@_question" ConfirmLabel="Clear" Danger="true" OnConfirm="ClearAsync" OnCancel="() => _question = null" />
+
+@code {
+    /// <summary>The source to open, e.g. from the Services page's Logs button.</summary>
+    [SupplyParameterFromQuery]
+    public string? Source { get; set; }
+
+    private const int MaxLines = 5000;
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan FilterDelay = TimeSpan.FromMilliseconds(300);
+
+    private HubLogSources? _sources;
+    private HubLog? _log;
+    private string? _selected;
+    private string? _appliedQuery;
+    private bool _queryApplied;
+
+    private string _filter = string.Empty;
+    private string _appliedFilter = string.Empty;
+    private CancellationTokenSource? _filterDelay;
+
+    private bool _live = true;
+    private bool _polling;
+    private bool _pollFailed;
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _stop;
+
+    private ElementReference _view;
+    private bool _scrollToBottom = true;
+
+    private string? _message;
+    private bool _messageGood;
+    private string? _question;
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        if (!client.Has(HubTools.Logs) || !client.Has(HubTools.ReadLog))
+        {
+            _sources = null;
+            _log = null;
+            return;
+        }
+
+        _sources = await client.CallAsync<HubLogSources>(HubTools.Logs);
+        ApplyQuery();
+        _selected ??= _sources.Sources.FirstOrDefault()?.Name;
+        _log = await ReadAsync(client);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Navigating from /logs?source=a to /logs?source=b reuses this component.
+        if (_queryApplied && !string.Equals(Source, _appliedQuery, StringComparison.Ordinal) && Client is not null)
+        {
+            ApplyQuery();
+            _scrollToBottom = true;
+            await RunAsync(async client => _log = await ReadAsync(client));
+        }
+    }
+
+    /// <summary>Takes the <c>?source=</c> query, matching a listed source's spelling when there is one.</summary>
+    private void ApplyQuery()
+    {
+        if (_queryApplied && string.Equals(Source, _appliedQuery, StringComparison.Ordinal))
+            return;
+
+        _queryApplied = true;
+        _appliedQuery = Source;
+        if (string.IsNullOrWhiteSpace(Source))
+            return;
+
+        var requested = Source.Trim();
+        _selected = _sources?.Sources.FirstOrDefault(s => string.Equals(s.Name, requested, StringComparison.OrdinalIgnoreCase))?.Name
+                    ?? requested;
+        _log = null;
+    }
+
+    /// <summary>The listed sources, plus the selected one when it has not written anything yet.</summary>
+    private IEnumerable<string> SourceNames()
+    {
+        var names = _sources?.Sources.Select(s => s.Name).ToList() ?? [];
+        if (_selected is not null && !names.Contains(_selected, StringComparer.OrdinalIgnoreCase))
+            names.Add(_selected);
+        return names;
+    }
+
+    private async Task<HubLog?> ReadAsync(HubClient client)
+    {
+        if (_selected is null)
+            return null;
+
+        var limit = Math.Clamp(_sources?.Capacity ?? MaxLines, 1, MaxLines);
+        return _appliedFilter.Length > 0
+            ? await client.CallAsync<HubLog>(HubTools.ReadLog, new { source = _selected, limit, contains = _appliedFilter })
+            : await client.CallAsync<HubLog>(HubTools.ReadLog, new { source = _selected, limit });
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _stop = new CancellationTokenSource();
+            _timer = new PeriodicTimer(PollInterval);
+            _ = TickAsync(_timer, _stop.Token);
+        }
+
+        if (_scrollToBottom && _log is not null && _view.Id is not null)
+        {
+            _scrollToBottom = false;
+            try
+            {
+                await JS.InvokeVoidAsync("mcphubConsole.scrollToBottom", _view);
+            }
+            catch (JSDisconnectedException)
+            {
+                // The browser left; nothing to scroll.
+            }
+        }
+    }
+
+    private async Task TickAsync(PeriodicTimer timer, CancellationToken stop)
+    {
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stop))
+                await InvokeAsync(PollAsync);
+        }
+        catch (OperationCanceledException)
+        {
+            // The page closed.
+        }
+        catch (ObjectDisposedException)
+        {
+            // The circuit went away while a tick was being dispatched.
+        }
+    }
+
+    /// <summary>
+    /// One live update. Runs on the renderer's context, so the flags need no locking. Unlike user actions it
+    /// does not set <see cref="HubPage.Busy"/> (the buttons would flicker every two seconds), and it skips the
+    /// tick rather than stacking a second call while one is still in flight.
+    /// </summary>
+    private async Task PollAsync()
+    {
+        if (!_live || _polling || Busy || _sources is null || _question is not null)
+            return;
+
+        _polling = true;
+        try
+        {
+            var client = await Session.GetAsync();
+            if (!client.Has(HubTools.Logs) || !client.Has(HubTools.ReadLog))
+                return;
+
+            var sources = await client.CallAsync<HubLogSources>(HubTools.Logs);
+            var selectedBefore = _selected;
+            var log = await ReadAsync(client);
+            if (!string.Equals(selectedBefore, _selected, StringComparison.Ordinal))
+                return; // The reader switched source while this call was out; their own load wins.
+
+            var changed = !SameSources(_sources, sources) || !SameLog(_log, log) || _pollFailed;
+            _sources = sources;
+            if (_selected is null && sources.Sources.Length > 0)
+            {
+                // The first source just appeared.
+                _selected = sources.Sources[0].Name;
+                log = await ReadAsync(client);
+                _scrollToBottom = true;
+                changed = true;
+            }
+
+            if (_pollFailed)
+            {
+                Error = null;
+                _pollFailed = false;
+            }
+
+            if (!changed)
+                return;
+
+            if (!SameLog(_log, log))
+                _scrollToBottom |= await IsAtBottomAsync();
+            _log = log;
+            StateHasChanged();
+        }
+        catch (HubToolException ex)
+        {
+            Error = ex;
+            _pollFailed = true;
+            StateHasChanged();
+        }
+        catch (HubConnectionException ex)
+        {
+            // Retrying a hub that cannot be reached every two seconds helps nobody: pause until asked.
+            Error = ex;
+            _live = false;
+            await Session.ResetAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TimeoutException)
+        {
+            Error = new HubConnectionException("Lost the connection to the hub: " + ex.Message, keyRejected: false, ex);
+            _live = false;
+            await Session.ResetAsync();
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser left mid-update.
+        }
+        finally
+        {
+            _polling = false;
+        }
+    }
+
+    private static bool SameSources(HubLogSources? a, HubLogSources b) =>
+        a is not null && a.Sources.Select(s => s.Name).SequenceEqual(b.Sources.Select(s => s.Name), StringComparer.Ordinal);
+
+    private static bool SameLog(HubLog? a, HubLog? b)
+    {
+        if (a is null || b is null)
+            return a is null && b is null;
+        return a.Source == b.Source
+               && a.Total == b.Total
+               && a.Truncated == b.Truncated
+               && a.Lines.Length == b.Lines.Length
+               && (a.Lines.Length == 0 || a.Lines[^1].Time == b.Lines[^1].Time && a.Lines[^1].Text == b.Lines[^1].Text);
+    }
+
+    private async Task<bool> IsAtBottomAsync()
+    {
+        if (_view.Id is null)
+            return true; // The log has not been drawn yet.
+        try
+        {
+            return await JS.InvokeAsync<bool>("mcphubConsole.isAtBottom", _view);
+        }
+        catch (JSDisconnectedException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            // Not rendered interactively yet.
+            return true;
+        }
+    }
+
+    private Task RefreshAsync()
+    {
+        _message = null;
+        _pollFailed = false;
+        return ReloadAsync();
+    }
+
+    private async Task SelectAsync(ChangeEventArgs e)
+    {
+        _selected = e.Value?.ToString();
+        _message = null;
+        _log = null;
+        _scrollToBottom = true;
+        await RunAsync(async client => _log = await ReadAsync(client));
+    }
+
+    private async Task LiveChangedAsync(ChangeEventArgs e)
+    {
+        _live = e.Value is true;
+        if (_live)
+        {
+            _pollFailed = Error is not null;
+            await PollAsync();
+        }
+    }
+
+    private async Task FilterTyped()
+    {
+        _filterDelay?.Cancel();
+        _filterDelay?.Dispose();
+        var delay = _filterDelay = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(FilterDelay, delay.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // Still typing.
+        }
+
+        await ApplyFilterAsync();
+    }
+
+    private Task ApplyFilterNowAsync()
+    {
+        _filterDelay?.Cancel();
+        return ApplyFilterAsync();
+    }
+
+    private async Task ApplyFilterAsync()
+    {
+        var filter = _filter.Trim();
+        if (filter == _appliedFilter && _log is not null)
+            return;
+
+        _appliedFilter = filter;
+        _scrollToBottom = true;
+        await RunAsync(async client => _log = await ReadAsync(client));
+    }
+
+    private async Task ClearAsync()
+    {
+        _question = null;
+        var source = _selected;
+        if (source is null)
+            return;
+
+        await RunAsync(async client =>
+        {
+            await client.CallTextAsync(HubTools.ClearLog, new { source });
+            _message = $"The {source} log was cleared.";
+            _messageGood = true;
+            _log = await ReadAsync(client);
+        });
+    }
+
+    private async Task CopyAsync()
+    {
+        if (_log is null)
+            return;
+
+        var copied = await JS.InvokeAsync<bool>("mcphubConsole.copy", BuildText(_log));
+        _messageGood = copied;
+        _message = copied
+            ? $"Copied {_log.Lines.Length:N0} lines."
+            : "The browser did not allow copying to the clipboard; it only does over HTTPS or on localhost. Use Download instead.";
+    }
+
+    private async Task DownloadAsync()
+    {
+        if (_log is null || _selected is null)
+            return;
+
+        var base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(BuildText(_log)));
+        await JS.InvokeVoidAsync("mcphubConsole.download", SafeFileName(_selected) + "-log.txt", base64, "text/plain;charset=utf-8");
+    }
+
+    private static string SafeFileName(string source)
+    {
+        var name = Regex.Replace(source, @"[^A-Za-z0-9._-]+", "-").Trim('-', '.');
+        return name.Length > 0 ? name : "log";
+    }
+
+    /// <summary>The shown lines as text, in the desktop app's format.</summary>
+    private static string BuildText(HubLog log)
+    {
+        var text = new StringBuilder();
+        foreach (var line in log.Lines)
+            text.Append(line.Time.ToString("HH:mm:ss.fff")).Append("  ").Append(StreamMarker(line.Stream)).Append(line.Text).Append('\n');
+        return text.ToString();
+    }
+
+    private static string StreamMarker(LogStream stream) => stream switch
+    {
+        LogStream.Stderr => "ERR ",
+        LogStream.Info => "··· ",
+        _ => "    ",
+    };
+
+    private static string StreamClass(LogStream stream) => stream switch
+    {
+        LogStream.Stderr => "err",
+        LogStream.Info => "info",
+        _ => "out",
+    };
+
+    public ValueTask DisposeAsync()
+    {
+        _stop?.Cancel();
+        _timer?.Dispose();
+        _stop?.Dispose();
+        _filterDelay?.Cancel();
+        _filterDelay?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

@@ -1,0 +1,376 @@
+@page "/recipes"
+@inherits HubPage
+@implements IDisposable
+
+<PageTitle>Recipes · MCPHub Console</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Recipes</h1>
+        <p class="muted">Short "if X then Y" notes on combining servers to finish a task no single server can. Agents read them before a task that spans servers.</p>
+    </div>
+    <div class="actions">
+        @if (_recipes is not null)
+        {
+            <button class="primary" disabled="@Busy" @onclick="StartNew">New recipe</button>
+        }
+        <button @onclick="ReloadAsync" disabled="@Busy">Refresh</button>
+    </div>
+</header>
+
+<HubProblem Error="Error" />
+
+@if (_message is not null)
+{
+    <div class="callout good">@_message</div>
+}
+
+@if (_switches is not null)
+{
+    var use = _switches.FirstOrDefault(s => s.Name == UseSwitch);
+    var edit = _switches.FirstOrDefault(s => s.Name == EditSwitch);
+    @if (use is not null && edit is not null)
+    {
+        <section class="card wide access">
+            <div class="label">Agent access</div>
+            <div class="checks">
+                <label>
+                    <input type="checkbox" checked="@use.Value" disabled="@(Busy || use.PinnedBy is not null || !Offers(HubTools.SetSettings))"
+                           @onchange="@(e => SetSwitchAsync(UseSwitch, e))" />
+                    @use.Label
+                    @if (use.PinnedBy is { } usePin) { <span class="muted small">Set by @usePin</span> }
+                </label>
+                <label>
+                    <input type="checkbox" checked="@edit.Value" disabled="@(Busy || edit.PinnedBy is not null || !use.Value || !Offers(HubTools.SetSettings))"
+                           @onchange="@(e => SetSwitchAsync(EditSwitch, e))" />
+                    @edit.Label
+                    @if (edit.PinnedBy is { } editPin) { <span class="muted small">Set by @editPin</span> }
+                </label>
+            </div>
+            <div class="muted">@AccessSummary(use, edit)</div>
+        </section>
+    }
+}
+
+@if (Client is not null && _recipes is null && _readOnly is null)
+{
+    <Unavailable What="Managing recipes" Switch="MCPHUB_ADMINISTRATION_ENABLED" Grant="hub__*" />
+}
+else if (_recipes is not null)
+{
+    <form class="toolbar search" @onsubmit="SearchNowAsync">
+        <input type="search" placeholder="Search titles, conditions, actions, notes and servers"
+               value="@_query" @oninput="OnQueryInput" />
+        <span class="muted">@CountText(_recipes.Recipes.Length, _recipes.Total)</span>
+    </form>
+
+    @if (_editing is not null && _editing.Id is null)
+    {
+        @RecipeEditor
+    }
+
+    <div class="recipe-list">
+        @foreach (var recipe in _recipes.Recipes)
+        {
+            @if (_editing?.Id == recipe.Id)
+            {
+                @RecipeEditor
+            }
+            else
+            {
+                <article class="recipe">
+                    <div class="recipe-head">
+                        <strong>@recipe.Title</strong>
+                        <button disabled="@(Busy || !Offers(HubTools.SaveRecipe))" @onclick="() => StartEdit(recipe)">Edit</button>
+                    </div>
+                    <div class="recipe-rule"><span class="muted">If</span> @recipe.When <span class="arrow">→</span> @recipe.Then</div>
+                    @if (!string.IsNullOrWhiteSpace(recipe.Notes))
+                    {
+                        <div class="muted small recipe-notes">@recipe.Notes</div>
+                    }
+                    <div class="recipe-foot">
+                        <span>
+                            @foreach (var service in recipe.Services)
+                            {
+                                <code class="chip">@service</code>
+                            }
+                        </span>
+                        <span class="muted small">@recipe.Source · @Local(recipe.UpdatedAt)</span>
+                    </div>
+                </article>
+            }
+        }
+    </div>
+
+    @if (_recipes.Recipes.Length == 0)
+    {
+        <p class="muted">
+            @(_recipes.Total == 0
+                ? "No recipes yet. Add one, or let agents save the combinations they discover."
+                : "No recipe matches that search.")
+        </p>
+    }
+
+    <p class="muted small">Stored in <code>@_recipes.FilePath</code></p>
+}
+else if (_readOnly is not null)
+{
+    <div class="callout warn">You can read recipes as agents see them, but editing them needs <code>hub__recipes</code>, <code>hub__save_recipe</code> and <code>hub__delete_recipe</code>.</div>
+
+    <form class="toolbar search" @onsubmit="SearchNowAsync">
+        <input type="search" placeholder="Search recipes" value="@_query" @oninput="OnQueryInput" />
+        <span class="muted">@_readOnly.Count @(_readOnly.Count == 1 ? "recipe" : "recipes")</span>
+    </form>
+
+    <div class="recipe-list">
+        @foreach (var recipe in _readOnly.Recipes)
+        {
+            <article class="recipe">
+                <div class="recipe-head"><strong>@recipe.Title</strong></div>
+                <div class="recipe-rule"><span class="muted">If</span> @recipe.When <span class="arrow">→</span> @recipe.Then</div>
+                @if (!string.IsNullOrWhiteSpace(recipe.Notes))
+                {
+                    <div class="muted small recipe-notes">@recipe.Notes</div>
+                }
+                <div class="recipe-foot">
+                    <span>
+                        @foreach (var service in recipe.Services)
+                        {
+                            <code class="chip">@service</code>
+                        }
+                    </span>
+                    <span class="muted small">@recipe.Source · @Local(recipe.UpdatedAt)</span>
+                </div>
+            </article>
+        }
+    </div>
+}
+
+<Confirm Question="@_question" ConfirmLabel="Delete" Danger="true" OnConfirm="ConfirmDeleteAsync" OnCancel="() => _question = null" />
+
+@code {
+    private const string UseSwitch = "recipes";
+    private const string EditSwitch = "recipes_agent_edit";
+
+    private HubRecipes? _recipes;
+    private RecipeListResult? _readOnly;
+    private HubSwitch[]? _switches;
+    private string? _message;
+    private string _query = string.Empty;
+    private CancellationTokenSource? _debounce;
+
+    private Draft? _editing;
+    private string? _question;
+
+    private sealed class Draft
+    {
+        public string? Id { get; init; }
+        public string Title { get; set; } = string.Empty;
+        public string When { get; set; } = string.Empty;
+        public string Then { get; set; } = string.Empty;
+        public string Services { get; set; } = string.Empty;
+        public string Notes { get; set; } = string.Empty;
+    }
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        _switches = client.Has(HubTools.Settings)
+            ? (await client.CallAsync<HubSettingsView>(HubTools.Settings)).Switches
+            : null;
+        await LoadRecipesAsync(client);
+    }
+
+    private async Task LoadRecipesAsync(HubClient client)
+    {
+        var query = _query.Trim();
+        object? arguments = query.Length > 0 ? new { query } : null;
+        if (client.Has(HubTools.Recipes))
+        {
+            _recipes = await client.CallAsync<HubRecipes>(HubTools.Recipes, arguments);
+            _readOnly = null;
+        }
+        else
+        {
+            _recipes = null;
+            _readOnly = client.Has(HubTools.RecipesList)
+                ? await client.CallAsync<RecipeListResult>(HubTools.RecipesList, arguments)
+                : null;
+        }
+    }
+
+    private static string AccessSummary(HubSwitch use, HubSwitch edit) =>
+        !use.Value
+            ? "Recipes are hidden from agents: no recipes__ tools are offered."
+            : edit.Value
+                ? "Agents can read recipes and add, edit or remove them."
+                : "Agents can read recipes (recipes__list, recipes__get) but not change them.";
+
+    private static string CountText(int shown, int total) =>
+        shown == total
+            ? $"{total} {(total == 1 ? "recipe" : "recipes")}"
+            : $"{shown} of {total} recipes";
+
+    private static string Local(DateTimeOffset when) => when.ToLocalTime().ToString("g");
+
+    private Task SetSwitchAsync(string name, ChangeEventArgs e) => RunAsync(async client =>
+    {
+        var value = e.Value is true || (e.Value is string s && bool.TryParse(s, out var parsed) && parsed);
+        _message = (await client.CallAsync<HubAdminChange>(HubTools.SetSettings,
+            new { switches = new Dictionary<string, bool> { [name] = value } })).Message;
+        // Turning recipes on or off changes which recipes__ tools this user is offered.
+        await client.RefreshToolsAsync();
+        await LoadAsync(client);
+    });
+
+    // ---- search ---------------------------------------------------------------------------------
+
+    private void OnQueryInput(ChangeEventArgs e)
+    {
+        _query = e.Value?.ToString() ?? string.Empty;
+        _debounce?.Cancel();
+        _debounce?.Dispose();
+        _debounce = new CancellationTokenSource();
+        _ = DebounceAsync(_debounce.Token);
+    }
+
+    private async Task DebounceAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(350, token);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+
+        await InvokeAsync(async () =>
+        {
+            if (token.IsCancellationRequested)
+                return;
+            await RunAsync(LoadRecipesAsync);
+            StateHasChanged();
+        });
+    }
+
+    private Task SearchNowAsync()
+    {
+        _debounce?.Cancel();
+        return RunAsync(LoadRecipesAsync);
+    }
+
+    // ---- editing --------------------------------------------------------------------------------
+
+    private void StartNew()
+    {
+        _message = null;
+        _editing = new Draft();
+    }
+
+    private void StartEdit(Recipe recipe)
+    {
+        _message = null;
+        _editing = new Draft
+        {
+            Id = recipe.Id,
+            Title = recipe.Title,
+            When = recipe.When,
+            Then = recipe.Then,
+            Services = string.Join(", ", recipe.Services),
+            Notes = recipe.Notes ?? string.Empty,
+        };
+    }
+
+    private static readonly char[] Separators = [',', ';', ' ', '\t', '\r', '\n'];
+
+    private static string[] ParseServices(string text) =>
+        text.Split(Separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private Task SaveAsync() => RunAsync(async client =>
+    {
+        if (_editing is not { } draft)
+            return;
+        var saved = await client.CallAsync<Recipe>(HubTools.SaveRecipe, new
+        {
+            id = draft.Id,
+            title = draft.Title,
+            when = draft.When,
+            then = draft.Then,
+            services = ParseServices(draft.Services),
+            notes = string.IsNullOrWhiteSpace(draft.Notes) ? null : draft.Notes,
+        });
+        _message = draft.Id is null ? $"Added \"{saved.Title}\"." : $"Saved \"{saved.Title}\".";
+        _editing = null;
+        await LoadRecipesAsync(client);
+    });
+
+    private void AskDelete()
+    {
+        if (_editing is { Id: not null } draft)
+            _question = $"Delete the recipe \"{draft.Title}\"? Agents will no longer see it. This cannot be undone.";
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        _question = null;
+        if (_editing is not { Id: { } id })
+            return;
+        await RunAsync(async client =>
+        {
+            _message = (await client.CallAsync<HubAdminChange>(HubTools.DeleteRecipe, new { id })).Message;
+            _editing = null;
+            await LoadRecipesAsync(client);
+        });
+    }
+
+    private static string Remaining(string text, int max)
+    {
+        var left = max - text.Length;
+        return left >= 0 ? $"{left} left" : $"{-left} over";
+    }
+
+    private RenderFragment RecipeEditor => __builder =>
+    {
+        if (_editing is not { } draft)
+            return;
+        <section class="card wide editor recipe-editor">
+            <div class="label">@(draft.Id is null ? "New recipe" : "Edit recipe")</div>
+
+            <label class="field">
+                <span class="field-head">Title <span class="count @(draft.Title.Length > RecipeValidator.MaxTitleLength ? "over" : null)">@Remaining(draft.Title, RecipeValidator.MaxTitleLength)</span></span>
+                <input @bind="draft.Title" @bind:event="oninput" placeholder="Access Kodi" />
+            </label>
+            <label class="field">
+                <span class="field-head">When (the "if" half) <span class="count @(draft.When.Length > RecipeValidator.MaxWhenLength ? "over" : null)">@Remaining(draft.When, RecipeValidator.MaxWhenLength)</span></span>
+                <textarea rows="2" @bind="draft.When" @bind:event="oninput" placeholder="Kodi tools fail because Kodi is not running"></textarea>
+            </label>
+            <label class="field">
+                <span class="field-head">Then (what to do, naming servers and tools) <span class="count @(draft.Then.Length > RecipeValidator.MaxThenLength ? "over" : null)">@Remaining(draft.Then, RecipeValidator.MaxThenLength)</span></span>
+                <textarea rows="3" @bind="draft.Then" @bind:event="oninput" placeholder="On Android, launch Kodi with adb__launch_app; on Windows, start it with remoteadmin; then retry."></textarea>
+            </label>
+            <label class="field">
+                <span class="field-head">Servers involved <span class="muted small">separated by commas or spaces</span></span>
+                <input @bind="draft.Services" @bind:event="oninput" placeholder="kodi, adb, remoteadmin" />
+            </label>
+            <label class="field">
+                <span class="field-head">Notes (optional) <span class="count @(draft.Notes.Length > RecipeValidator.MaxNotesLength ? "over" : null)">@Remaining(draft.Notes, RecipeValidator.MaxNotesLength)</span></span>
+                <textarea rows="2" @bind="draft.Notes" @bind:event="oninput"></textarea>
+            </label>
+
+            <div class="actions">
+                <button class="primary" disabled="@(Busy || !Offers(HubTools.SaveRecipe))" @onclick="SaveAsync">Save</button>
+                <button disabled="@Busy" @onclick="() => _editing = null">Cancel</button>
+                @if (draft.Id is not null)
+                {
+                    <button class="danger" disabled="@(Busy || !Offers(HubTools.DeleteRecipe))" @onclick="AskDelete">Delete</button>
+                }
+            </div>
+        </section>
+    };
+
+    public void Dispose()
+    {
+        _debounce?.Cancel();
+        _debounce?.Dispose();
+    }
+}

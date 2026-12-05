@@ -1,0 +1,40 @@
+.listener { display: flex; flex-direction: column; gap: 10px; margin-bottom: 4px; }
+.listener p { margin: 0; }
+.state { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.state .badge { margin-left: 0; }
+.endpoint { color: var(--text-strong); overflow-wrap: anywhere; }
+.bad-text { color: var(--bad); margin-top: 4px; overflow-wrap: anywhere; }
+
+.listener-form { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin: 0; }
+.listener-form .field input { min-width: 180px; }
+.listener-form .port input { width: 110px; min-width: 0; }
+.presets { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field > span:first-child { font-weight: 600; }
+.check { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; }
+
+.default-form select { min-width: 240px; flex: 0 1 auto; }
+
+.url { overflow-wrap: anywhere; }
+.test { margin-top: 4px; overflow-wrap: anywhere; }
+.test.ok { color: var(--good); }
+.test.failed { color: var(--bad); }
+
+.router-editor {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    margin: 0 0 10px;
+}
+.editor-row .router-editor { border: none; padding: 4px 0; margin: 0; background: none; }
+.router-editor p { margin: 0; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 14px; }
+.fields input, .fields select { width: 100%; }
+
+@media (max-width: 720px) {
+    .listener-form { flex-direction: column; align-items: stretch; }
+    .listener-form .field input, .listener-form .port input, .default-form select { width: 100%; min-width: 0; }
+}

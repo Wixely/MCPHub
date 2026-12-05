@@ -79,6 +79,8 @@
             </Grid>
 
             <CheckBox IsChecked="{Binding GrantEverything}" Content="Everything, including services added later"/>
+            <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
+                       Text="Everything does not include the Hub administration tools (hub__), which read config files and logs. Grant those by name below, e.g. hub__*, only to people who run this hub."/>
 
             <!-- Simple: one checkbox per service. -->
             <ItemsControl IsVisible="{Binding !IsAdvanced}" ItemsSource="{Binding Groups}" IsEnabled="{Binding !GrantEverything}">

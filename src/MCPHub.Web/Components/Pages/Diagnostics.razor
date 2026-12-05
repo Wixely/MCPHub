@@ -1,0 +1,199 @@
+@page "/diagnostics"
+@inherits HubPage
+
+<PageTitle>Diagnostics · MCPHub Console</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Diagnostics</h1>
+        <p class="muted">Every tool the proxy offers, grouped by the server it comes from, with each server's state and last error.</p>
+    </div>
+    <button @onclick="ReloadAsync" disabled="@Busy">Refresh</button>
+</header>
+
+<HubProblem Error="Error" />
+
+@if (Client is not null && _diagnostics is null && !Offers(HubTools.Diagnostics) && Client.Tools.Count == 0)
+{
+    <Unavailable What="Diagnostics" Switch="MCPHUB_ADMINISTRATION_ENABLED" Grant="hub__*" />
+}
+else if (Client is not null)
+{
+    @if (_diagnostics is { } d)
+    {
+        <p class="summary">
+            <strong>@d.ConnectedServers/@d.Servers</strong> servers connected ·
+            <strong>@d.ToolCount</strong> tools aggregated ·
+            proxy <span class="badge @(d.ProxyRunning ? "good" : "bad")">@(d.ProxyRunning ? "running" : "stopped")</span>
+            at <code class="selectable">@d.EndpointUrl</code>
+        </p>
+    }
+    else if (!Offers(HubTools.Diagnostics))
+    {
+        <div class="callout warn">
+            Showing the tools offered to you, grouped by prefix. Server state, endpoints and errors need
+            <code>@HubTools.Diagnostics</code>, which the hub does not offer to the key you signed in with.
+        </div>
+    }
+
+    <div class="toolbar">
+        <input type="search" placeholder="Filter tools by name…" @bind="_filter" @bind:event="oninput" aria-label="Filter tools" />
+        @if (Filtering)
+        {
+            <span class="muted small">@Groups.Sum(g => g.Tools.Count) matching tool(s)</span>
+        }
+    </div>
+
+    @foreach (var group in Groups)
+    {
+        <details class="tools" open="@Filtering">
+            <summary>
+                <span class="head">
+                    @if (group.State is { } state)
+                    {
+                        <span class="badge @StateClass(group)">@state</span>
+                    }
+                    <strong>@group.DisplayName</strong>
+                    <code class="chip small">@group.Key</code>
+                    @if (group.KindLabel is { } kind)
+                    {
+                        <span class="muted small">@kind</span>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(group.Endpoint))
+                    {
+                        <code class="endpoint small">@group.Endpoint</code>
+                    }
+                    <span class="muted small count">@group.Tools.Count @(group.Tools.Count == 1 ? "tool" : "tools")</span>
+                </span>
+            </summary>
+            @if (!string.IsNullOrWhiteSpace(group.LastError))
+            {
+                <div class="error small">@group.LastError</div>
+            }
+            @if (group.Tools.Count == 0)
+            {
+                <p class="muted small">No tools.</p>
+            }
+            else
+            {
+                <ul class="tool-list">
+                    @foreach (var tool in group.Tools)
+                    {
+                        <li>
+                            <code class="exposed">@tool.ExposedName</code>
+                            @if (!string.Equals(tool.Name, tool.ExposedName, StringComparison.Ordinal))
+                            {
+                                <span class="muted small"> (@tool.Name)</span>
+                            }
+                            @if (!string.IsNullOrEmpty(tool.Description))
+                            {
+                                <div class="description small">@tool.Description</div>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </details>
+    }
+
+    @if (Filtering && !Groups.Any())
+    {
+        <p class="muted">No tool matches “@_filter.Trim()”.</p>
+    }
+    else if (!Filtering && !Groups.Any())
+    {
+        <p class="muted">The proxy offers no tools.</p>
+    }
+}
+
+@code {
+    private HubDiagnostics? _diagnostics;
+    private string _filter = string.Empty;
+
+    private sealed record ToolRow(string Name, string ExposedName, string Description);
+
+    private sealed record Group(
+        string Key, string DisplayName, string? KindLabel, string? State, string? Endpoint, string? LastError, List<ToolRow> Tools);
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        _diagnostics = client.Has(HubTools.Diagnostics)
+            ? await client.CallAsync<HubDiagnostics>(HubTools.Diagnostics)
+            : null;
+    }
+
+    private bool Filtering => !string.IsNullOrWhiteSpace(_filter);
+
+    private IEnumerable<Group> Groups
+    {
+        get
+        {
+            var all = _diagnostics is not null ? FromDiagnostics(_diagnostics) : FromTools();
+            if (!Filtering)
+                return all;
+
+            var term = _filter.Trim();
+            return all
+                .Select(g =>
+                {
+                    // A match on the server's name keeps all of its tools.
+                    if (g.DisplayName.Contains(term, StringComparison.OrdinalIgnoreCase)
+                        || g.Key.Contains(term, StringComparison.OrdinalIgnoreCase))
+                        return g;
+                    return g with
+                    {
+                        Tools = g.Tools.Where(t => t.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+                                                   || t.ExposedName.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList(),
+                    };
+                })
+                .Where(g => g.Tools.Count > 0)
+                .ToList();
+        }
+    }
+
+    private static IEnumerable<Group> FromDiagnostics(HubDiagnostics diagnostics) =>
+        diagnostics.Groups.Select(g => new Group(
+            g.Key,
+            g.DisplayName,
+            g.Kind == ToolGroupKind.Hub ? "Built in" : null,
+            g.State,
+            g.Endpoint,
+            g.LastError,
+            g.Tools.Select(t => new ToolRow(t.Name, t.ExposedName, CleanDescription(t.Description))).ToList()));
+
+    private IEnumerable<Group> FromTools() =>
+        (Client?.Tools ?? [])
+            .GroupBy(t => HubTools.ServerKey(t.Name), StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new Group(
+                g.Key, g.Key, null, null, null, null,
+                g.Select(t => new ToolRow(
+                    t.Name.Length > g.Key.Length + 2 && t.Name.StartsWith(g.Key + "__", StringComparison.Ordinal) ? t.Name[(g.Key.Length + 2)..] : t.Name,
+                    t.Name,
+                    CleanDescription(t.Description))).ToList()))
+            .ToList();
+
+    private static string StateClass(Group group) => group.KindLabel is not null
+        ? (group.State == "Built in" ? "good" : "muted")
+        : group.State switch
+        {
+            "Connected" => "good",
+            "Connecting" => "warn",
+            "Faulted" => "bad",
+            _ => "muted",
+        };
+
+    // The catalog prefixes each description with "[ServiceLabel]"; drop it in this grouped-by-server view.
+    private static string CleanDescription(string? description)
+    {
+        if (string.IsNullOrEmpty(description))
+            return string.Empty;
+        if (description.StartsWith('['))
+        {
+            var end = description.IndexOf(']');
+            if (end > 0)
+                return description[(end + 1)..].TrimStart();
+        }
+        return description;
+    }
+}

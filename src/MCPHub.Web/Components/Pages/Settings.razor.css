@@ -1,0 +1,39 @@
+h2 { margin: 26px 0 10px; }
+
+.settings-form { display: flex; flex-direction: column; gap: 16px; }
+
+.field { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; border: none; min-width: 0; }
+.field-name { font-weight: 600; color: var(--text-strong); padding: 0; }
+.field > input { max-width: 640px; }
+.field .inline-form { margin: 0; }
+.field .inline-form input { min-width: 0; max-width: 520px; }
+fieldset.field { margin-top: 2px; }
+
+.option { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; padding: 3px 0; }
+.option input[type="checkbox"], .option input[type="radio"] { margin-top: 3px; flex: none; accent-color: var(--accent); }
+.option input:disabled + span { cursor: default; }
+
+.block { display: block; margin-top: 2px; }
+.dim { opacity: 0.55; }
+.warn-text { color: var(--warn); }
+
+.switches { display: flex; flex-direction: column; gap: 14px; }
+.switch-group { display: flex; flex-direction: column; gap: 4px; }
+.switch-group + .switch-group { padding-top: 12px; border-top: 1px solid var(--line); }
+.switch.sub { margin-left: 26px; padding-left: 12px; border-left: 2px solid var(--line); }
+
+.categories { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 4px 20px; margin: 6px 0 16px; }
+.categories .badge { margin-left: 4px; }
+
+.notes { margin: 6px 0 0; padding-left: 18px; }
+
+.file-pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.file-pick ::deep input[type="file"] { max-width: 100%; color: var(--text); }
+
+.card .callout { margin-top: 0; }
+.password { margin-bottom: 14px; }
+
+@media (max-width: 760px) {
+    .switch.sub { margin-left: 10px; }
+    .categories { grid-template-columns: 1fr; }
+}

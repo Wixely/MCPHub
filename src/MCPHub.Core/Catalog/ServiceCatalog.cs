@@ -69,10 +69,11 @@ public static class ServiceCatalog
         new("RemoteAdminMCPSharp", "Wixely", "RemoteAdminMCPSharp",
             "Remote Admin", "Remote administration (Windows WinRM / Linux SSH) MCP server", null, "REMOTEADMINMCP_")
         {
-            ExtraConfigFileNames =
+            // Both paths are RemoteAdmin settings; relative ones resolve against the install folder.
+            ExtraConfigFiles =
             [
-                "remote_admin_windows_servers.json",
-                "remote_admin_linux_servers.json",
+                new("remote_admin_windows_servers.json", "RemoteAdmin:WindowsInventoryPath"),
+                new("remote_admin_linux_servers.json", "RemoteAdmin:LinuxInventoryPath"),
             ],
         },
 

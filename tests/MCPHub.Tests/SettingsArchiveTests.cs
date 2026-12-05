@@ -3,6 +3,7 @@ using System.Text;
 using MCPHub.Core.Backup;
 using MCPHub.Core.Infrastructure;
 using MCPHub.Core.Models;
+using MCPHub.Core.Permissions;
 using MCPHub.Core.Recipes;
 using MCPHub.Core.Routing;
 using MCPHub.Core.Users;
@@ -38,6 +39,65 @@ public sealed class SettingsArchiveTests
         Assert.Equal("Mine", Assert.Single(target.Settings.Current.UserServers).DisplayName);
         // Appearance was neither exported nor imported, so the target keeps its own theme.
         Assert.Equal("Light", target.Settings.Current.Theme);
+    }
+
+    [Fact]
+    public async Task Permissions_travel_with_users_and_are_merged_by_user()
+    {
+        using var source = new Hub();
+        var (alice, _) = source.Users.Create("alice");
+        source.Permissions.SetGrants(alice.Id, ["github__*", "hub__*"]);
+        source.Permissions.SetAllowUnauthenticated(false);
+        source.Settings.Current.AdministrationEnabled = true;
+
+        var archive = source.Archive.Export([SettingsCategory.Users, SettingsCategory.Permissions], password: null);
+
+        using var target = new Hub();
+        var (bob, _) = target.Users.Create("bob");
+        target.Permissions.SetGrants(bob.Id, ["kodi__*"]);
+        var result = await target.Archive.ImportAsync(archive, [SettingsCategory.Users, SettingsCategory.Permissions], password: null);
+
+        Assert.Equal([SettingsCategory.Users, SettingsCategory.Permissions], result.Applied);
+        Assert.Equal(["github__*", "hub__*"], target.Permissions.GrantsFor(alice.Id)!.Tools);
+        // A local user the archive does not mention keeps its grants.
+        Assert.Equal(["kodi__*"], target.Permissions.GrantsFor(bob.Id)!.Tools);
+        Assert.False(target.Permissions.Snapshot.AllowUnauthenticated);
+        Assert.True(target.Settings.Current.AdministrationEnabled);
+    }
+
+    [Fact]
+    public async Task An_archive_from_before_the_permissions_category_still_imports()
+    {
+        using var older = new Hub(withPermissions: false);
+        Assert.DoesNotContain(SettingsCategory.Permissions, older.Archive.Categories);
+        older.Users.Create("alice");
+        var archive = older.Archive.Export(older.Archive.Categories.Where(c => c != SettingsCategory.Secrets).ToArray(), password: null);
+
+        using var target = new Hub();
+        target.Permissions.SetAllowUnauthenticated(false);
+        var result = await target.Archive.ImportAsync(archive, target.Archive.Categories, password: null);
+
+        Assert.DoesNotContain(SettingsCategory.Permissions, result.Applied);
+        Assert.Contains(SettingsCategory.Users, result.Applied);
+        // Nothing in the archive spoke about permissions, so the target's stand.
+        Assert.False(target.Permissions.Snapshot.AllowUnauthenticated);
+    }
+
+    [Fact]
+    public async Task An_archive_in_memory_is_the_same_archive_as_one_on_disk()
+    {
+        using var source = new Hub();
+        source.Settings.Current.ProxyPort = 5998;
+        var bytes = source.Archive.Export([SettingsCategory.General], password: "correct horse");
+        await File.WriteAllBytesAsync(source.ArchivePath(), bytes);
+
+        var manifest = await source.Archive.InspectAsync(source.ArchivePath());
+        Assert.True(manifest.Encrypted);
+        Assert.Equal(manifest.Categories, source.Archive.Inspect(bytes).Categories);
+
+        using var target = new Hub();
+        await target.Archive.ImportAsync(source.ArchivePath(), [SettingsCategory.General], "correct horse");
+        Assert.Equal(5998, target.Settings.Current.ProxyPort);
     }
 
     [Fact]
@@ -273,9 +333,11 @@ public sealed class SettingsArchiveTests
         public RecipeStore Recipes { get; }
         public RouterStore Router { get; }
         public UserStore Users { get; }
+        public PermissionsStore Permissions { get; }
         public SettingsArchiveService Archive { get; }
 
-        public Hub()
+        /// <param name="withPermissions">False for an MCPHub from before the Permissions category.</param>
+        public Hub(bool withPermissions = true)
         {
             Directory.CreateDirectory(SettingsDirectory);
             Settings = new(this, NullLogger<SettingsStore>.Instance);
@@ -283,7 +345,9 @@ public sealed class SettingsArchiveTests
             Recipes = new(this, NullLogger<RecipeStore>.Instance);
             Users = new(this);
             Router = new(this, Users);
-            Archive = new(Settings, Secrets, Recipes, Router, Users, NullLogger<SettingsArchiveService>.Instance);
+            Permissions = new(this, Users);
+            Archive = new(Settings, Secrets, Recipes, Router, Users, NullLogger<SettingsArchiveService>.Instance,
+                withPermissions ? Permissions : null);
         }
 
         /// <summary>A caller with Router access: a user holding a key, and a route for it.</summary>

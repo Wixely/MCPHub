@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>MCPHub.Web</RootNamespace>
+    <AssemblyName>MCPHub.Web</AssemblyName>
+    <PublishIISAssets>false</PublishIISAssets>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- For the management tools' result types only: the console talks to the hub over MCP, never in-process. -->
+    <ProjectReference Include="..\MCPHub.Core\MCPHub.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MCPHub.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -121,6 +121,12 @@ public sealed class PermissionsToolAuthorization : IToolAuthorization, IToolAuth
 
         // Matched by the id the authenticator resolved, not by re-checking a key: the proxy never sees
         // the key again after the handshake, and it should not have to.
+        // The admin key's identity holds every grant; no user can carry its id (UserDirectoryRules).
+        if (AdminKey.IsAdmin(tenant))
+        {
+            return true;
+        }
+
         var user = _users.Snapshot.Users
             .FirstOrDefault(u => string.Equals(u.Id, tenant.TenantId, StringComparison.Ordinal));
 

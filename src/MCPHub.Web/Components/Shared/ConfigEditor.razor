@@ -1,0 +1,332 @@
+@inherits HubPage
+@using System.Text.Encodings.Web
+@using System.Text.Json
+@* One of a service's configuration files, read from the hub, edited as text and written back. *@
+
+<div class="config-editor">
+    <div class="config-head">
+        <div class="config-title">
+            <div>
+                <strong>@Service.DisplayName</strong> · @ConfigFile.Label
+                <code class="muted">@ConfigFile.FileName</code>
+                @if (Dirty)
+                {
+                    <span class="badge warn">unsaved</span>
+                }
+            </div>
+            <div class="muted small config-path" title="Where the server reads it from">@(_path ?? ConfigFile.Path)</div>
+            <div class="muted small">@(_source ?? ConfigFile.Source)@(_lastWrite is { } written ? $" · last changed {written.ToLocalTime():yyyy-MM-dd HH:mm}" : "")</div>
+        </div>
+        <div class="actions">
+            @if (_loaded)
+            {
+                <button @onclick="ReloadClickedAsync" disabled="@Busy" title="Read the file from the hub again">Reload</button>
+            }
+            <button @onclick="CloseClickedAsync">Close</button>
+        </div>
+    </div>
+
+    <HubProblem Error="Error" />
+
+    @if (Error is HubToolException { Code: "hub.config_changed" })
+    {
+        <div class="callout warn">
+            Someone changed this file after you opened it. Reloading shows their version, and your edit is lost;
+            copy it out of the box below first if you want to keep it.
+            <div class="actions config-callout-actions">
+                <button class="danger" @onclick="LoadAgainAsync" disabled="@Busy">Reload (discards your edit)</button>
+            </div>
+        </div>
+    }
+
+    @if (!_loaded)
+    {
+        @if (Busy)
+        {
+            <p class="muted">Reading @ConfigFile.FileName…</p>
+        }
+    }
+    else
+    {
+        @if (_missing)
+        {
+            <div class="callout warn">
+                @(_missingReason ?? $"{ConfigFile.FileName} does not exist yet.")
+                Saving creates it@(IsJson ? ", starting from the empty object below" : "").
+            </div>
+        }
+        else if (_createdFromTemplate)
+        {
+            <div class="callout warn">
+                This file did not exist, so the template that ships with @Service.DisplayName was copied into place.
+                Review it and fill in your own values before starting the server.
+            </div>
+        }
+
+        @if (_saved is not null)
+        {
+            <div class="callout good">
+                <div>@_saved.Message</div>
+                @if (_saved.BackupFolder is { } backup)
+                {
+                    <div class="muted small">The previous files were copied to <code>@backup</code>.</div>
+                }
+                @if (_saved.RestartNeeded)
+                {
+                    <div class="actions config-callout-actions">
+                        <button class="primary" @onclick="RestartAsync" disabled="@(Busy || !Offers(HubTools.ServiceAction))">Restart now</button>
+                    </div>
+                }
+                @if (_restartMessage is not null)
+                {
+                    <div class="remedy">@_restartMessage</div>
+                }
+            </div>
+        }
+
+        <textarea class="config-text" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"
+                  aria-label="@ConfigFile.FileName"
+                  @bind="_text" @bind:after="Check"></textarea>
+
+        @if (_jsonProblem is not null)
+        {
+            <div class="callout bad">
+                This is not valid JSON, so the hub will refuse to save it: @_jsonProblem
+            </div>
+        }
+
+        <div class="config-foot">
+            <div class="actions">
+                <button class="primary" @onclick="SaveAsync"
+                        disabled="@(Busy || !Offers(HubTools.WriteConfig) || _jsonProblem is not null || !(Dirty || _missing))"
+                        title="@SaveTitle">
+                    @(_missing ? "Create file" : "Save")
+                </button>
+                @if (IsJson)
+                {
+                    <button @onclick="Format" disabled="@(!_canFormat)"
+                            title="@(_canFormat ? "Re-indent the JSON" : "Only plain JSON can be formatted: this has comments, trailing commas or an error, which formatting would lose.")">
+                        Format JSON
+                    </button>
+                }
+                @if (Dirty)
+                {
+                    <button @onclick="Revert" disabled="@Busy" title="Put back the text as it was last read or saved">Undo changes</button>
+                }
+            </div>
+            <span class="muted small">
+                A server reads its configuration when it starts, so a change applies after a restart.
+                Every configuration file of the server is copied to config-backups before a save.
+            </span>
+        </div>
+    }
+</div>
+
+<Confirm Question="@_question" ConfirmLabel="@_confirmLabel" Danger="true" OnConfirm="ConfirmedAsync" OnCancel="() => _question = null" />
+
+@code {
+    /// <summary>The service the file belongs to.</summary>
+    [Parameter, EditorRequired]
+    public HubService Service { get; set; } = default!;
+
+    /// <summary>Which of its files to edit.</summary>
+    [Parameter, EditorRequired]
+    public HubConfigFile ConfigFile { get; set; } = default!;
+
+    /// <summary>Asked to go away; any unsaved edit has already been confirmed as discarded.</summary>
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    /// <summary>The file was saved, or the service restarted: the page's list is out of date.</summary>
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private static readonly JsonDocumentOptions Lenient = new()
+    {
+        // The same leniency the hub and the servers' own configuration loader have.
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    private static readonly JsonSerializerOptions Indented = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    private bool _loaded;
+    private bool _missing;
+    private string? _missingReason;
+    private bool _createdFromTemplate;
+    private string? _path;
+    private string? _source;
+    private DateTimeOffset? _lastWrite;
+    private string? _version;
+    private string _original = string.Empty;
+    private string _text = string.Empty;
+    private string? _jsonProblem;
+    private bool _canFormat;
+    private HubConfigSaved? _saved;
+    private string? _restartMessage;
+
+    private string? _question;
+    private string _confirmLabel = "Discard";
+    private Func<Task>? _confirmed;
+
+    private bool Dirty => _loaded && !string.Equals(_text, _original, StringComparison.Ordinal);
+
+    private bool IsJson => (ConfigFile.Path ?? ConfigFile.FileName).EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+
+    private string SaveTitle =>
+        !Offers(HubTools.WriteConfig) ? "The hub does not offer hub__write_config to you."
+        : _jsonProblem is not null ? "Fix the JSON first: the hub refuses a file that does not parse."
+        : _missing ? "Create the file with this content."
+        : Dirty ? "Write this to the server's configuration file." : "Nothing has changed.";
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        try
+        {
+            var content = await client.CallAsync<HubConfigContent>(HubTools.ReadConfig,
+                new { service = Service.Name, file = ConfigFile.FileName });
+            _missing = false;
+            _missingReason = null;
+            _createdFromTemplate = content.CreatedFromTemplate;
+            _path = content.Path;
+            _source = content.Source;
+            _lastWrite = content.LastWriteUtc;
+            _version = content.Version;
+            _original = content.Content;
+            _text = content.Content;
+        }
+        catch (HubToolException ex) when (ex.Code == "hub.config_missing")
+        {
+            // Not there yet, and no template to start from: saving creates it.
+            _missing = true;
+            _missingReason = ex.Reason;
+            _createdFromTemplate = false;
+            _lastWrite = null;
+            _version = null;
+            _original = IsJson ? "{\n}\n" : string.Empty;
+            _text = _original;
+        }
+
+        _saved = null;
+        _restartMessage = null;
+        _loaded = true;
+        Check();
+    }
+
+    private void Check()
+    {
+        _jsonProblem = null;
+        _canFormat = false;
+        if (!IsJson)
+            return;
+
+        try
+        {
+            using var _ = JsonDocument.Parse(_text, Lenient);
+        }
+        catch (JsonException ex)
+        {
+            _jsonProblem = ex.Message;
+            return;
+        }
+
+        try
+        {
+            // Formatting rewrites the text from the parsed document, which would drop comments.
+            using var _ = JsonDocument.Parse(_text);
+            _canFormat = true;
+        }
+        catch (JsonException)
+        {
+            _canFormat = false;
+        }
+    }
+
+    private void Format()
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(_text);
+            _text = JsonSerializer.Serialize(document.RootElement, Indented) + (_text.EndsWith('\n') ? "\n" : string.Empty);
+        }
+        catch (JsonException)
+        {
+            // The button is disabled for text that does not parse plainly; nothing to do.
+        }
+
+        Check();
+    }
+
+    private void Revert()
+    {
+        _text = _original;
+        Check();
+    }
+
+    private Task SaveAsync() => RunAsync(async client =>
+    {
+        object arguments = _version is null
+            ? new { service = Service.Name, file = ConfigFile.FileName, content = _text }
+            : new { service = Service.Name, file = ConfigFile.FileName, content = _text, expected_version = _version };
+        var saved = await client.CallAsync<HubConfigSaved>(HubTools.WriteConfig, arguments);
+        _saved = saved;
+        _restartMessage = null;
+        _version = saved.Version;
+        _path = saved.Path;
+        _original = _text;
+        _missing = false;
+        _missingReason = null;
+        _createdFromTemplate = false;
+        _lastWrite = DateTimeOffset.UtcNow;
+        await OnChanged.InvokeAsync();
+    });
+
+    private Task RestartAsync() => RunAsync(async client =>
+    {
+        var result = await client.CallAsync<ServiceActionResult>(HubTools.ServiceAction,
+            new { service = Service.Name, action = "restart" });
+        _restartMessage = result.Message;
+        if (_saved is not null)
+            _saved = _saved with { RestartNeeded = false };
+        await client.RefreshToolsAsync();
+        await OnChanged.InvokeAsync();
+    });
+
+    private Task LoadAgainAsync() => RunAsync(LoadAsync);
+
+    private Task ReloadClickedAsync()
+    {
+        if (!Dirty)
+            return LoadAgainAsync();
+        Ask("Read the file again? Your unsaved changes are lost.", "Reload", LoadAgainAsync);
+        return Task.CompletedTask;
+    }
+
+    private Task CloseClickedAsync()
+    {
+        if (!Dirty)
+            return OnClose.InvokeAsync();
+        Ask($"Close {ConfigFile.FileName}? Your unsaved changes are lost.", "Discard", () => OnClose.InvokeAsync());
+        return Task.CompletedTask;
+    }
+
+    private void Ask(string question, string label, Func<Task> then)
+    {
+        _question = question;
+        _confirmLabel = label;
+        _confirmed = then;
+    }
+
+    private async Task ConfirmedAsync()
+    {
+        var then = _confirmed;
+        _question = null;
+        _confirmed = null;
+        if (then is not null)
+            await then();
+    }
+}

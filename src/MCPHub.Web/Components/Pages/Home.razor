@@ -1,0 +1,161 @@
+@page "/"
+@inherits HubPage
+
+<PageTitle>Overview · MCPHub Console</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Overview</h1>
+        <p class="muted">The hub at <code>@Session.Endpoint</code>, as the key you signed in with sees it.</p>
+    </div>
+    <button @onclick="ReloadAsync" disabled="@Busy">Refresh</button>
+</header>
+
+<HubProblem Error="Error" />
+
+@if (Client is not null)
+{
+    <section class="cards">
+        <div class="card">
+            <div class="label">Signed in as</div>
+            <div class="value">@(_me?.Name ?? (_adminKey ? "Admin key" : Session.Fingerprint.Length == 0 ? "No key" : "Key " + Session.Fingerprint))</div>
+            @if (_me is not null)
+            {
+                <div class="muted small">@_me.Id · key @_me.KeyFingerprint</div>
+            }
+            else if (_adminKey)
+            {
+                <div class="muted small">The deployment's MCPHUB_ADMIN_KEY: every tool, whatever the grants say.</div>
+            }
+        </div>
+        <div class="card">
+            <div class="label">Tools offered to you</div>
+            <div class="value">@Client.Tools.Count</div>
+            <div class="muted small">from @_servers.Count server(s)</div>
+        </div>
+        @if (_status is not null)
+        {
+            <div class="card">
+                <div class="label">Unauthenticated callers</div>
+                <div class="value">@(_status.AllowUnauthenticated ? "Allowed everything" : "Get nothing")</div>
+                <div class="muted small">@_status.EnabledUserCount of @_status.UserCount user(s) enabled · @_status.GrantedUserCount with grants</div>
+            </div>
+        }
+    </section>
+
+    @if (_status?.Warning is { } warning)
+    {
+        <div class="callout warn">@warning</div>
+    }
+
+    <h2>What you can manage here</h2>
+    <table class="grid">
+        <thead><tr><th>Area</th><th>Available</th><th>Turned on by</th></tr></thead>
+        <tbody>
+            <tr>
+                <td><a href="services">Services</a> — install, run and update managed servers, and edit their config files</td>
+                <td>@(Offers(HubTools.Services) ? "Yes" : Offers(HubTools.ListServices) ? "Without config files" : "No")</td>
+                <td><code>hub__*</code>, or <code>mcphub__*</code> with <code>MCPHUB_AGENT_MANAGEMENT_ENABLED</code></td>
+            </tr>
+            <tr>
+                <td><a href="logs">Logs</a>, <a href="proxy">Proxy</a>, <a href="diagnostics">Diagnostics</a>, <a href="router">Router</a>, <a href="settings">Settings</a> and backups</td>
+                <td>@YesNo(Offers(HubTools.Settings))</td>
+                <td><code>hub__*</code></td>
+            </tr>
+            <tr>
+                <td><a href="recipes">Recipes</a> — the knowledge base agents read</td>
+                <td>@(Offers(HubTools.Recipes) ? "Yes" : Offers(HubTools.RecipesList) ? "Read only" : "No")</td>
+                <td><code>hub__*</code>, or <code>recipes__*</code></td>
+            </tr>
+            <tr>
+                <td><a href="users">Users</a> — who may reach the hub, and their keys</td>
+                <td>@YesNo(Offers(HubTools.UsersList))</td>
+                <td><code>users__*</code></td>
+            </tr>
+            <tr>
+                <td><a href="permissions">Permissions</a> — which tools each user may call</td>
+                <td>@YesNo(Offers(HubTools.PermissionsListGrants))</td>
+                <td><code>permissions__*</code></td>
+            </tr>
+        </tbody>
+    </table>
+    <p class="muted small">
+        Users, permissions and the <code>hub__</code> tools also need <code>MCPHUB_ADMINISTRATION_ENABLED</code>.
+        <code>hub__</code> tools read config files and logs, so they go only to the admin key and to users granted
+        <code>hub__*</code> by name — a <code>*</code> grant does not include them.
+    </p>
+
+    <h2>MCPHub version</h2>
+    @if (Offers(HubTools.CheckHubUpdate))
+    {
+        <button @onclick="CheckHubAsync" disabled="@Busy">Check for a newer MCPHub</button>
+        @if (_hubUpdate is not null)
+        {
+            <div class="callout @(_hubUpdate.UpdateStatus == UpdateStatus.UpdateAvailable ? "warn" : "good")">
+                <div>Running <strong>@_hubUpdate.CurrentVersion</strong>; newest release <strong>@_hubUpdate.LatestVersion</strong>
+                    @if (_hubUpdate.PublishedAt is { } published) { <span class="muted">(@published)</span> }</div>
+                <div>@_hubUpdate.Note</div>
+                @if (_hubUpdate.UpdateStatus == UpdateStatus.UpdateAvailable)
+                {
+                    <div class="remedy">A container updates by pulling the newer image and recreating it — <a href="@_hubUpdate.ReleasePageUrl" target="_blank" rel="noopener">release notes</a>.</div>
+                }
+            </div>
+        }
+    }
+    else
+    {
+        <p class="muted">Needs <code>@HubTools.CheckHubUpdate</code> (update checks switched on and granted).</p>
+    }
+
+    <h2>Servers and tools</h2>
+    @if (_servers.Count == 0)
+    {
+        <p class="muted">The hub offers you no tools.</p>
+    }
+    else
+    {
+        @foreach (var server in _servers)
+        {
+            <details class="tools">
+                <summary><strong>@server.Key</strong> <span class="muted">@server.Count() tool(s)</span></summary>
+                <ul>
+                    @foreach (var tool in server)
+                    {
+                        <li><code>@tool.Name</code> <span class="muted">@tool.Description</span></li>
+                    }
+                </ul>
+            </details>
+        }
+    }
+}
+
+@code {
+    private PermissionsStatus? _status;
+    private UserSummary? _me;
+    private bool _adminKey;
+    private HubUpdateResult? _hubUpdate;
+    private List<IGrouping<string, ModelContextProtocol.Protocol.Tool>> _servers = [];
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        _servers = client.Tools.GroupBy(t => HubTools.ServerKey(t.Name)).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+        _status = client.Has(HubTools.PermissionsStatus)
+            ? await client.CallAsync<PermissionsStatus>(HubTools.PermissionsStatus)
+            : null;
+        _me = null;
+        _adminKey = false;
+        if (client.Has(HubTools.UsersList) && Session.Fingerprint.Length > 0)
+        {
+            var users = await client.CallAsync<UserList>(HubTools.UsersList);
+            _me = users.Users.FirstOrDefault(u => u.KeyFingerprint == Session.Fingerprint);
+            // A key that got in but is no user's can only be the admin key — the one other way past the hub's
+            // authenticator. (A user document that failed to load lists nobody, so check that it loaded.)
+            _adminKey = _me is null && users.LoadError is null;
+        }
+    }
+
+    private Task CheckHubAsync() => RunAsync(async client =>
+        _hubUpdate = await client.CallAsync<HubUpdateResult>(HubTools.CheckHubUpdate));
+
+    private static string YesNo(bool value) => value ? "Yes" : "No";
+}

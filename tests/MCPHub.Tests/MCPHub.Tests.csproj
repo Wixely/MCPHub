@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\src\MCPHub.Hosting\MCPHub.Hosting.csproj" />
     <ProjectReference Include="..\..\src\MCPHub.Hub\MCPHub.Hub.csproj" />
     <ProjectReference Include="..\..\src\MCPHub.Server\MCPHub.Server.csproj" />
+    <ProjectReference Include="..\..\src\MCPHub.Web\MCPHub.Web.csproj" />
   </ItemGroup>
 
 </Project>

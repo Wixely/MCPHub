@@ -1,0 +1,19 @@
+.services-toolbar { flex-wrap: wrap; }
+.services-toolbar input { flex: 1; max-width: 420px; min-width: 0; }
+
+.config-problem { color: var(--bad); }
+
+.state { margin-left: 0; }
+
+/* the multi-file Config chooser, opened as a row under the service */
+.config-menu { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 8px; }
+.config-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.config-choices button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    min-width: 180px;
+    max-width: 100%;
+    padding: 6px 12px;
+}

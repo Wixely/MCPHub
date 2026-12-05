@@ -1,0 +1,120 @@
+.log-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    margin-bottom: 10px;
+}
+
+.log-toolbar .source {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.log-toolbar select {
+    max-width: 100%;
+}
+
+.log-toolbar .filter {
+    flex: 1 1 220px;
+    display: flex;
+    margin: 0;
+}
+
+.log-toolbar .filter input {
+    flex: 1;
+    min-width: 0;
+}
+
+.log-toolbar .live {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.log-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.log-view {
+    height: calc(100vh - 290px);
+    min-height: 280px;
+    overflow: auto;
+    padding: 8px 10px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--text);
+}
+
+.log-line {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.log-line:hover {
+    background: var(--hover);
+}
+
+.log-line .time {
+    color: var(--muted);
+    padding-right: 2ch;
+}
+
+.log-line .stream {
+    white-space: pre;
+}
+
+.log-line .stream.err {
+    color: var(--bad);
+    font-weight: 600;
+}
+
+.log-line .stream.info {
+    color: var(--muted);
+}
+
+.log-line .text {
+    min-width: 0;
+}
+
+.placeholder {
+    padding: 8px 0;
+}
+
+.count,
+.note,
+.empty {
+    margin: 8px 0;
+}
+
+@media (max-width: 640px) {
+    .log-view {
+        height: calc(100vh - 360px);
+        font-size: 12px;
+    }
+
+    .log-line {
+        grid-template-columns: auto 1fr;
+    }
+
+    .log-line .time {
+        grid-column: 1 / -1;
+        padding-right: 0;
+    }
+
+    .log-actions {
+        margin-left: 0;
+    }
+}

@@ -24,25 +24,13 @@ internal sealed class HubLifetime(
     RouterHost router,
     ISettingsStore settings,
     ServerOptions options,
+    IHubDeployment deployment,
     ILogger<HubLifetime> logger) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (options.Administration is { } administration)
-        {
-            settings.Current.AdministrationEnabled = administration;
-        }
-
-        if (options.Proxy)
-        {
-            // The listener is the deployment's, not the stored setting's: a port chosen on somebody's
-            // desktop and carried in on a mounted config would leave the container's published port
-            // pointing at nothing.
-            settings.Current.ProxyBindAddress = options.BindAddress;
-            settings.Current.ProxyPort = options.Port;
-            settings.Current.StartProxyOnLaunch = true;
-        }
-
+        // The listeners and the administration switch are the environment's, whatever the stored files say.
+        deployment.Reapply();
         await settings.SaveAsync(cancellationToken).ConfigureAwait(false);
 
         if (options.Proxy)
@@ -83,7 +71,6 @@ internal sealed class HubLifetime(
                 $"The Model Router was asked for and cannot start. {error}");
         }
 
-        routes.Configure(options.RouterBindAddress, options.RouterPort, startOnLaunch: true);
         await router.StartAsync().ConfigureAwait(false);
 
         var configured = routes.Snapshot;

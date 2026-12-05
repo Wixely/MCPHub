@@ -1,0 +1,85 @@
+@page "/login"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@layout Layout.BareLayout
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authentication.Cookies
+@inject HubConsoleOptions Hub
+@inject ILoggerFactory LoggerFactory
+@inject NavigationManager Navigation
+
+<PageTitle>Sign in · MCPHub Console</PageTitle>
+
+<div class="signin">
+    <img class="signin-logo" src="logo.png" alt="" width="56" height="56" />
+    <h1>MCPHub Console</h1>
+    <p class="muted">
+        Sign in with the key of a user on the hub at <code>@Hub.Endpoint</code>.
+        You can do here whatever the hub grants that user.
+    </p>
+
+    <EditForm Model="Input!" FormName="signin" OnValidSubmit="SignInAsync" method="post">
+        <label for="key">Hub key</label>
+        <InputText id="key" type="password" @bind-Value="Input!.Key" autocomplete="current-password"
+                   placeholder="mcphub_…" autofocus />
+        <p class="muted small">
+            Leave it empty only for a hub that still lets unauthenticated callers in.
+        </p>
+        @if (_error is not null)
+        {
+            <div class="callout bad">@_error</div>
+        }
+        <button type="submit" class="primary">Sign in</button>
+    </EditForm>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm]
+    private SignInModel? Input { get; set; }
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    private string? _error;
+
+    protected override void OnInitialized() => Input ??= new();
+
+    private async Task SignInAsync()
+    {
+        var key = Input?.Key?.Trim() ?? string.Empty;
+        try
+        {
+            // Proving the key is the sign-in: the hub either opens a session for it or refuses.
+            await using var client = await HubClient.ConnectAsync(Hub.Endpoint, key, LoggerFactory, HttpContext.RequestAborted);
+        }
+        catch (HubConnectionException ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+
+        var identity = new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, key.Length == 0 ? "anonymous" : "key " + HubClaims.FingerprintOf(key)),
+            new Claim(HubClaims.Key, key),
+            new Claim(HubClaims.Fingerprint, HubClaims.FingerprintOf(key)),
+        ], CookieAuthenticationDefaults.AuthenticationScheme);
+
+        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+
+        // Only ever back into this console: a return address is a query string anybody can write.
+        var target = ReturnUrl is { Length: > 0 } url && url.StartsWith('/') && !url.StartsWith("//") && !url.StartsWith("/\\")
+            ? url
+            : "/";
+        Navigation.NavigateTo(target, forceLoad: true);
+    }
+
+    private sealed class SignInModel
+    {
+        public string? Key { get; set; }
+    }
+}

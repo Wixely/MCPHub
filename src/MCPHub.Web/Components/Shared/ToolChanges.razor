@@ -1,0 +1,111 @@
+@* What changed about one server's tools when it was refreshed: added, renamed, changed, removed. *@
+@if (Changes is not null)
+{
+    <div class="modal-backdrop" @onclick="OnClose">
+        <div class="modal tool-changes" role="dialog" aria-modal="true" aria-labelledby="tool-changes-title" @onclick:stopPropagation="true">
+            <h3 id="tool-changes-title">Tools on @Changes.DisplayName</h3>
+
+            @if (Changes.State != UpstreamState.Connected)
+            {
+                <p>The server could not be reconnected, so its tools could not be listed again.</p>
+                @if (!string.IsNullOrWhiteSpace(Changes.LastError))
+                {
+                    <p class="error small">@Changes.LastError</p>
+                }
+            }
+            else
+            {
+                <p>@Summary</p>
+                @if (Note is { } note)
+                {
+                    <p class="muted small">@note</p>
+                }
+
+                @if (Changes.Changes.Length > 0)
+                {
+                    <ul class="rows">
+                        @foreach (var change in Changes.Changes)
+                        {
+                            <li>
+                                <span class="kind @change.Kind.ToString().ToLowerInvariant()">@change.Kind</span>
+                                <div class="body">
+                                    <code class="name">
+                                        @if (change.Kind == ToolChangeKind.Renamed && !string.IsNullOrEmpty(change.PreviousName))
+                                        {
+                                            @change.PreviousName<span class="muted"> → </span>@change.Name
+                                        }
+                                        else
+                                        {
+                                            @change.Name
+                                        }
+                                    </code>
+                                    @if (change.Details.Length > 0)
+                                    {
+                                        <ul class="details">
+                                            @foreach (var detail in change.Details)
+                                            {
+                                                <li>@detail</li>
+                                            }
+                                        </ul>
+                                    }
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                }
+            }
+
+            <div class="actions">
+                <button class="primary" @onclick="OnClose">Close</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public HubToolChanges? Changes { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    private int Count(ToolChangeKind kind) => Changes?.Changes.Count(c => c.Kind == kind) ?? 0;
+
+    private string Summary
+    {
+        get
+        {
+            if (Changes is null || Changes.Changes.Length == 0)
+                return "No changes.";
+
+            var parts = new List<string>();
+            void Add(ToolChangeKind kind, string word)
+            {
+                var n = Count(kind);
+                if (n > 0)
+                    parts.Add($"{n} {word}");
+            }
+
+            Add(ToolChangeKind.Added, "added");
+            Add(ToolChangeKind.Renamed, "renamed");
+            Add(ToolChangeKind.Changed, "changed");
+            Add(ToolChangeKind.Removed, "removed");
+            return $"{string.Join(", ", parts)}; {Changes.Unchanged} unchanged. {Changes.Before} tool(s) before, {Changes.After} now.";
+        }
+    }
+
+    private string? Note
+    {
+        get
+        {
+            if (Changes is null)
+                return null;
+            // A server that had no listing before shows every tool as added; say so rather than alarm.
+            if (Changes.Before == 0 && Changes.After > 0)
+                return "There was no earlier list of tools to compare against, so every tool shows as added.";
+            if (Count(ToolChangeKind.Renamed) > 0)
+                return "Renames are inferred from matching parameters or descriptions. The server does not report them.";
+            return null;
+        }
+    }
+}

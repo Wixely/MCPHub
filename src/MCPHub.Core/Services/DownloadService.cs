@@ -56,20 +56,14 @@ public sealed class DownloadService : IDownloadService
         var name = service.Catalog.Name;
         Info(name, $"Installing {name} {version} ({asset.Name})…");
 
-        // Stop a running instance first so its executable isn't locked.
-        if (_processHost.IsRunning(name))
-        {
-            Info(name, "Stopping running instance before update…");
-            await _processHost.StopAsync(service, cancellationToken);
-            await WaitUntilStoppedAsync(name, TimeSpan.FromSeconds(5));
-        }
-
         var downloads = _appPaths.EnsureDirectory(_appPaths.DownloadsDirectory);
         var zipPath = Path.Combine(downloads, asset.Name);
         var staging = Path.Combine(downloads, "staging-" + Guid.NewGuid().ToString("N"));
 
         try
         {
+            // Download, unpack and back up while a running instance carries on: if any of it fails the
+            // service has not been touched.
             Info(name, $"Downloading {asset.Name}…");
             await DownloadAsync(asset.DownloadUrl, zipPath, progress, cancellationToken);
 
@@ -86,14 +80,26 @@ public sealed class DownloadService : IDownloadService
             Directory.CreateDirectory(serversFolder);
             var configPath = service.ConfigPath;
 
-            // Capture and back up the existing user config before it is overwritten by the copy.
-            var existingConfig = File.Exists(configPath) ? await File.ReadAllTextAsync(configPath, cancellationToken) : null;
-            if (existingConfig is not null)
+            // Every config file the service uses goes into one folder for this update, before anything
+            // is overwritten. Throws, stopping the update, if one cannot be copied.
+            var backup = ServiceConfigBackup.Create(
+                service, Path.Combine(_appPaths.DataDirectory, ServiceConfigBackup.FolderName),
+                service.InstalledVersion, version, DateTimeOffset.Now);
+            if (backup is not null)
+                Info(name, $"Backed up {backup.Manifest.Files.Length} configuration file(s) → {backup.Folder}");
+            foreach (var warning in backup?.Manifest.Warnings ?? [])
+                Info(name, "Backup warning: " + warning);
+
+            // Stop a running instance so its executable isn't locked.
+            if (_processHost.IsRunning(name))
             {
-                var backup = $"{configPath}.bak-{Timestamp()}";
-                File.Copy(configPath, backup, overwrite: true);
-                Info(name, $"Backed up existing config → {Path.GetFileName(backup)}");
+                Info(name, "Stopping running instance before update…");
+                await _processHost.StopAsync(service, cancellationToken);
+                await WaitUntilStoppedAsync(name, TimeSpan.FromSeconds(5));
             }
+
+            // Capture the user's config before the copy overwrites it, to merge back afterwards.
+            var existingConfig = File.Exists(configPath) ? await File.ReadAllTextAsync(configPath, cancellationToken) : null;
 
             Info(name, "Installing files…");
             CopyDirectory(sourceDir, serversFolder);
@@ -116,7 +122,9 @@ public sealed class DownloadService : IDownloadService
             service.Port = ServerConfigReader.ReadPort(configPath) ?? service.Catalog.DefaultPort;
 
             progress?.Report(1.0);
-            Info(name, $"Installed {name} {version}.");
+            Info(name, backup is null
+                ? $"Installed {name} {version}."
+                : $"Installed {name} {version}. Previous configuration saved in {backup.Folder}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

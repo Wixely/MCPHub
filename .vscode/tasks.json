@@ -10,6 +10,29 @@
       "problemMatcher": "$msCompile"
     },
     {
+      "label": "build headless hub",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "${workspaceFolder}/src/MCPHub.Server/MCPHub.Server.csproj", "-c", "Debug", "/property:GenerateFullPaths=true"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "build console",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "${workspaceFolder}/src/MCPHub.Web/MCPHub.Web.csproj", "-c", "Debug", "/property:GenerateFullPaths=true"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      // One after the other: built in parallel, the two would fight over the shared MCPHub.Core output.
+      "label": "build headless hub and console",
+      "dependsOn": ["build headless hub", "build console"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
       "label": "build",
       "detail": "Build the solution in Debug for the MCPHub launch configuration",
       "command": "dotnet",

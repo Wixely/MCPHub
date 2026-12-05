@@ -1,0 +1,32 @@
+@inject IJSRuntime JS
+@* A freshly issued key, shown once: the hub stores only its hash. *@
+@if (Issued is not null)
+{
+    <div class="callout good">
+        <div><strong>@Issued.Notice</strong></div>
+        <div class="key-row">
+            <code class="key">@Issued.Key</code>
+            <button @onclick="CopyAsync">@(_copied ? "Copied" : "Copy")</button>
+            <button @onclick="OnDismiss">Done</button>
+        </div>
+        <div class="muted small">Key for <strong>@Issued.User.Name</strong> (@Issued.User.Id).</div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public UserKeyIssued? Issued { get; set; }
+
+    [Parameter]
+    public EventCallback OnDismiss { get; set; }
+
+    private bool _copied;
+
+    protected override void OnParametersSet() => _copied = false;
+
+    private async Task CopyAsync()
+    {
+        if (Issued is not null)
+            _copied = await JS.InvokeAsync<bool>("mcphubConsole.copy", Issued.Key);
+    }
+}

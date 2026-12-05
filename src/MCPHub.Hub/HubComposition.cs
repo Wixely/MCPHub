@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using MCPHub.Core.Administration;
 using MCPHub.Core.Agent;
 using MCPHub.Core.Backup;
 using MCPHub.Core.Infrastructure;
@@ -16,9 +17,11 @@ using MCPHub.Core.Updates;
 using MCPHub.Core.Slopworks;
 using MCPHub.Core.Users;
 using MCPHub.Hosting;
+using MCPHub.Hub.Administration;
 using MCPHub.Hub.Proxy;
 using MCPHub.Proxy;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace MCPHub.Hub;
@@ -125,6 +128,17 @@ public static class HubComposition
         // without it the widest grant would silently amount to administrator.
         services.AddSingleton<AdministrationPolicy>();
 
+        // A key the deployment defines that reaches the proxy as administrator (MCPHUB_ADMIN_KEY or
+        // MCPHUB_ADMIN_KEY_FILE). None unless set; a head that has already read it registers its own.
+        services.TryAddSingleton(_ => AdminKey.FromEnvironment());
+
+        // Everything the desktop's pages do, as hub__* tools, for a web console in front of a hub with no
+        // window. Only the admin key and users granted them by name get them — '*' does not reach them.
+        // What the head imposes on settings (a container's listeners) is the head's; the desktop pins nothing.
+        services.TryAddSingleton<IHubDeployment>(UnpinnedDeployment.Desktop);
+        services.AddSingleton<HubAdministrationPolicy>();
+        services.AddSingleton<ILocalToolProvider, HubAdminToolProvider>();
+
         // MCP proxy / aggregator
         services.AddSingleton<IUpstreamRegistry, UpstreamRegistry>();
 
@@ -142,6 +156,7 @@ public static class HubComposition
             sp.GetRequiredService<RecipeAccessPolicy>(),
             sp.GetRequiredService<AgentManagementPolicy>(),
             sp.GetRequiredService<AdministrationPolicy>(),
+            sp.GetRequiredService<HubAdministrationPolicy>(),
             sp.GetRequiredService<PermissionsToolAuthorization>()));
         services.AddSingleton<IToolAuthorization>(sp => sp.GetRequiredService<CompositeToolAuthorization>());
         services.AddSingleton<ILocalToolProvider>(sp => new UserToolProvider(
@@ -165,6 +180,7 @@ public static class HubComposition
         {
             var permissions = sp.GetRequiredService<IPermissionsConfigurationSource>();
             var users = sp.GetRequiredService<IUserDirectory>();
+            var adminKey = sp.GetRequiredService<AdminKey>();
             return new ProxyHost(
                 sp.GetRequiredService<ProxyHandlers>(),
                 sp.GetRequiredService<ILoggerFactory>(),
@@ -178,7 +194,9 @@ public static class HubComposition
                     // caller may present NO key is asked per request, so turning enforcement on and off
                     // takes effect live too.
                     TenantAuthenticator = new DelegatingTenantAuthenticator(key =>
-                        users.Resolve(key) is { } user ? new TenantContext(user.Id) : null),
+                        adminKey.Matches(key) ? new TenantContext(AdminKey.TenantId)
+                        : users.Resolve(key) is { } user ? new TenantContext(user.Id)
+                        : null),
                     AllowAnonymous = () => permissions.Snapshot.AllowUnauthenticated,
                 });
         });

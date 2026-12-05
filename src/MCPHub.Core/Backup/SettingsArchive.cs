@@ -31,6 +31,13 @@ public enum SettingsCategory
     /// </summary>
     Users,
 
+    /// <summary>
+    /// What each user may use, whether callers without a key get in, and whether the hub may be
+    /// administered through its own tools. Grants name users, so take <see cref="Users"/> with it.
+    /// An archive holding this cannot be read by an MCPHub older than 0.16, which refuses the whole file.
+    /// </summary>
+    Permissions,
+
     /// <summary>Model Router listener, outputs and routes. Upstream keys travel only in an encrypted archive.</summary>
     Router,
 
@@ -127,6 +134,18 @@ public sealed record UsersSection
     public List<HubUser> Users { get; init; } = [];
 }
 
+/// <summary>What an archive holds for <see cref="SettingsCategory.Permissions"/>.</summary>
+public sealed record PermissionsSection
+{
+    public bool AllowUnauthenticated { get; init; } = true;
+
+    /// <summary>The administration switch, or null for "leave this hub's alone".</summary>
+    public bool? AdministrationEnabled { get; init; }
+
+    /// <summary>Grants by user id. Merged on import: a user the archive does not mention keeps its grants.</summary>
+    public List<Permissions.PermissionsGrant> Grants { get; init; } = [];
+}
+
 /// <summary>
 /// Router routes. Output credentials are carried separately in <see cref="SecretsSection"/> so that an
 /// unencrypted archive can still move a topology between machines without leaking any key.
@@ -171,6 +190,7 @@ public sealed record SecretsSection
 [JsonSerializable(typeof(UserServersSection))]
 [JsonSerializable(typeof(RecipesSection))]
 [JsonSerializable(typeof(UsersSection))]
+[JsonSerializable(typeof(PermissionsSection))]
 [JsonSerializable(typeof(RouterSection))]
 [JsonSerializable(typeof(SecretsSection))]
 internal sealed partial class SettingsArchiveJsonContext : JsonSerializerContext;

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using MCPHub.Core.Models;
+using MCPHub.Core.Permissions;
 using MCPHub.Core.Recipes;
 using MCPHub.Core.Routing;
 using MCPHub.Core.Settings;
@@ -42,6 +43,17 @@ public interface ISettingsArchiveService
 
     /// <summary>Applies the chosen subset of an archive. Categories the archive lacks are ignored.</summary>
     Task<SettingsImportResult> ImportAsync(string path, IReadOnlyCollection<SettingsCategory> categories, string? password, CancellationToken cancellationToken = default);
+
+    /// <summary>The archive <see cref="ExportAsync(string, IReadOnlyCollection{SettingsCategory}, string?, CancellationToken)"/>
+    /// would write, as bytes — for a head that hands it to a browser rather than a file system.</summary>
+    byte[] Export(IReadOnlyCollection<SettingsCategory> categories, string? password);
+
+    /// <summary><see cref="InspectAsync"/> for an archive already in memory.</summary>
+    SettingsArchiveManifest Inspect(byte[] archive);
+
+    /// <summary><see cref="ImportAsync(string, IReadOnlyCollection{SettingsCategory}, string?, CancellationToken)"/>
+    /// for an archive already in memory.</summary>
+    Task<SettingsImportResult> ImportAsync(byte[] archive, IReadOnlyCollection<SettingsCategory> categories, string? password, CancellationToken cancellationToken = default);
 }
 
 /// <inheritdoc />
@@ -67,26 +79,32 @@ public sealed class SettingsArchiveService : ISettingsArchiveService
     private readonly IRecipeStore _recipes;
     private readonly RouterStore _router;
     private readonly UserStore _users;
+    private readonly IWritablePermissions? _permissions;
     private readonly ILogger<SettingsArchiveService> _logger;
 
+    /// <param name="permissions">Grants, for <see cref="SettingsCategory.Permissions"/>. Without it that
+    /// category is not offered.</param>
     public SettingsArchiveService(
         ISettingsStore settings,
         ISecretStore secrets,
         IRecipeStore recipes,
         RouterStore router,
         UserStore users,
-        ILogger<SettingsArchiveService> logger)
+        ILogger<SettingsArchiveService> logger,
+        IWritablePermissions? permissions = null)
     {
         _settings = settings;
         _secrets = secrets;
         _recipes = recipes;
         _router = router;
         _users = users;
+        _permissions = permissions;
         _logger = logger;
+        Categories = [.. Enum.GetValues<SettingsCategory>().Where(c => c != SettingsCategory.Permissions || permissions is not null)];
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<SettingsCategory> Categories { get; } = Enum.GetValues<SettingsCategory>();
+    public IReadOnlyList<SettingsCategory> Categories { get; }
 
     // ---- export ---------------------------------------------------------------------------------
 
@@ -94,6 +112,20 @@ public sealed class SettingsArchiveService : ISettingsArchiveService
     public async Task ExportAsync(string path, IReadOnlyCollection<SettingsCategory> categories, string? password, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var archive = Export(categories, password);
+        try
+        {
+            await File.WriteAllBytesAsync(path, archive, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            throw new SettingsArchiveException("Could not write the archive. Check the folder, permissions, and free space.", ex);
+        }
+    }
+
+    /// <inheritdoc />
+    public byte[] Export(IReadOnlyCollection<SettingsCategory> categories, string? password)
+    {
         ArgumentNullException.ThrowIfNull(categories);
 
         var chosen = Categories.Where(categories.Contains).ToArray();
@@ -128,13 +160,7 @@ public sealed class SettingsArchiveService : ISettingsArchiveService
                     WriteEntry(zip, EntryName(category, encrypted), BuildSection(category, chosen), key);
             }
 
-            buffer.Position = 0;
-            await using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
-            await buffer.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            throw new SettingsArchiveException("Could not write the archive. Check the folder, permissions, and free space.", ex);
+            return buffer.ToArray();
         }
         finally
         {
@@ -197,6 +223,13 @@ public sealed class SettingsArchiveService : ISettingsArchiveService
                 new UsersSection { Users = [.. _users.Snapshot.Users] },
                 SettingsArchiveJsonContext.Default.UsersSection),
 
+            SettingsCategory.Permissions when _permissions is not null => Serialize(new PermissionsSection
+            {
+                AllowUnauthenticated = _permissions.Snapshot.AllowUnauthenticated,
+                AdministrationEnabled = s.AdministrationEnabled,
+                Grants = [.. _permissions.Snapshot.Grants],
+            }, SettingsArchiveJsonContext.Default.PermissionsSection),
+
             SettingsCategory.Router => Serialize(BuildRouterSection(), SettingsArchiveJsonContext.Default.RouterSection),
 
             SettingsCategory.Secrets => Serialize(BuildSecretsSection(chosen), SettingsArchiveJsonContext.Default.SecretsSection),
@@ -255,10 +288,29 @@ public sealed class SettingsArchiveService : ISettingsArchiveService
     }
 
     /// <inheritdoc />
+    public SettingsArchiveManifest Inspect(byte[] archive)
+    {
+        using var zip = Open(archive);
+        return ReadManifest(zip);
+    }
+
+    /// <inheritdoc />
     public async Task<SettingsImportResult> ImportAsync(string path, IReadOnlyCollection<SettingsCategory> categories, string? password, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(categories);
         using var zip = await OpenAsync(path, cancellationToken).ConfigureAwait(false);
+        return await ImportAsync(zip, categories, password, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<SettingsImportResult> ImportAsync(byte[] archive, IReadOnlyCollection<SettingsCategory> categories, string? password, CancellationToken cancellationToken = default)
+    {
+        using var zip = Open(archive);
+        return await ImportAsync(zip, categories, password, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<SettingsImportResult> ImportAsync(ZipArchive zip, IReadOnlyCollection<SettingsCategory> categories, string? password, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(categories);
         var manifest = ReadManifest(zip);
 
         var chosen = manifest.Categories.Where(categories.Contains).ToArray();
@@ -412,6 +464,31 @@ public sealed class SettingsArchiveService : ISettingsArchiveService
                 break;
             }
 
+            case SettingsCategory.Permissions:
+            {
+                if (_permissions is null)
+                {
+                    notes.Add("Permissions were skipped: this hub keeps them somewhere an import cannot write.");
+                    break;
+                }
+
+                var section = Deserialize(json, SettingsArchiveJsonContext.Default.PermissionsSection);
+                _permissions.SetAllowUnauthenticated(section.AllowUnauthenticated);
+                foreach (var grant in section.Grants.Where(g => g is not null && !string.IsNullOrWhiteSpace(g.UserId)))
+                    _permissions.SetGrants(grant.UserId, grant.Tools ?? []);
+                if (section.AdministrationEnabled is { } administration)
+                    s.AdministrationEnabled = administration;
+
+                var known = _users.Snapshot.Users.Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
+                var orphaned = section.Grants.Count(g => g is not null && !known.Contains(g.UserId));
+                notes.Add($"Permissions merged: grants for {section.Grants.Count} user(s); unauthenticated callers "
+                    + (section.AllowUnauthenticated ? "get everything." : "get nothing.")
+                    + " Users the archive does not mention kept their grants.");
+                if (orphaned > 0)
+                    notes.Add($"{orphaned} grant(s) name users this hub does not have. Import the archive's Users category as well.");
+                break;
+            }
+
             case SettingsCategory.Router:
             {
                 var section = Deserialize(json, SettingsArchiveJsonContext.Default.RouterSection);
@@ -500,6 +577,21 @@ public sealed class SettingsArchiveService : ISettingsArchiveService
 
     private static string EntryName(SettingsCategory category, bool encrypted) =>
         $"settings/{category.ToString().ToLowerInvariant()}.json" + (encrypted ? ".enc" : string.Empty);
+
+    private static ZipArchive Open(byte[] archive)
+    {
+        ArgumentNullException.ThrowIfNull(archive);
+        if (archive.LongLength > MaxEntryBytes)
+            throw new SettingsArchiveException("That file is too large to be an MCPHub settings archive.");
+        try
+        {
+            return new ZipArchive(new MemoryStream(archive, writable: false), ZipArchiveMode.Read);
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new SettingsArchiveException("That file is not a readable zip archive.", ex);
+        }
+    }
 
     private static async Task<ZipArchive> OpenAsync(string path, CancellationToken cancellationToken)
     {

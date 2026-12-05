@@ -200,7 +200,7 @@ public sealed partial class PermissionsViewModel : ViewModelBase
         }
 
         _syncing = true;
-        foreach (var group in Groups)
+        foreach (var group in Groups.Where(g => !IsHubAdministration(g)))
         {
             group.IsGranted = value;
             foreach (var tool in group.Tools)
@@ -248,7 +248,8 @@ public sealed partial class PermissionsViewModel : ViewModelBase
             foreach (var group in Groups)
             {
                 known.Add(group.Wildcard);
-                var wholeGroup = GrantEverything || patterns.Contains(group.Wildcard, StringComparer.Ordinal);
+                var wholeGroup = (GrantEverything && !IsHubAdministration(group))
+                                 || patterns.Contains(group.Wildcard, StringComparer.Ordinal);
                 group.IsGranted = wholeGroup;
                 foreach (var tool in group.Tools)
                 {
@@ -289,7 +290,7 @@ public sealed partial class PermissionsViewModel : ViewModelBase
             tool.IsGranted = group.IsGranted;
         }
 
-        if (!group.IsGranted)
+        if (!group.IsGranted && !IsHubAdministration(group))
         {
             GrantEverything = false;
         }
@@ -297,6 +298,14 @@ public sealed partial class PermissionsViewModel : ViewModelBase
         group.RefreshSummary();
         _syncing = false;
     }
+
+    /// <summary>
+    /// The hub__ tools, which '*' does not cover (<see cref="Core.Administration.HubAdministrationPolicy"/>):
+    /// they read config files and logs, so they are granted by name or not at all, and "Everything" neither
+    /// ticks nor clears them.
+    /// </summary>
+    private static bool IsHubAdministration(ToolGroupRow group) =>
+        string.Equals(group.Key, Core.Administration.HubAdmin.ProviderKey, StringComparison.Ordinal);
 
     /// <summary>And a tool's checkbox reports back up, so the simple list never claims a whole service
     /// that is only partly ticked.</summary>
@@ -309,7 +318,7 @@ public sealed partial class PermissionsViewModel : ViewModelBase
 
         _syncing = true;
         tool.Group.IsGranted = tool.Group.Tools.Count > 0 && tool.Group.Tools.All(t => t.IsGranted);
-        if (!tool.IsGranted)
+        if (!tool.IsGranted && !IsHubAdministration(tool.Group))
         {
             GrantEverything = false;
         }
@@ -338,15 +347,21 @@ public sealed partial class PermissionsViewModel : ViewModelBase
     /// <summary>The patterns the picker currently describes, ready to store.</summary>
     private IReadOnlyList<string> SelectedPatterns()
     {
+        var patterns = new List<string>();
         if (GrantEverything)
         {
-            // Everything already covers whatever was kept, so saying both would only be noise.
-            return [PermissionsConfigurationRules.EverythingGrant];
+            // Everything covers whatever else was kept, so saying both would only be noise — except the
+            // hub__ tools, which it does not cover and which must be written out to stay granted.
+            patterns.Add(PermissionsConfigurationRules.EverythingGrant);
         }
 
-        var patterns = new List<string>();
         foreach (var group in Groups)
         {
+            if (GrantEverything && !IsHubAdministration(group))
+            {
+                continue;
+            }
+
             if (group.IsGranted)
             {
                 patterns.Add(group.Wildcard);
@@ -356,7 +371,9 @@ public sealed partial class PermissionsViewModel : ViewModelBase
             patterns.AddRange(group.Tools.Where(t => t.IsGranted).Select(t => t.Name));
         }
 
-        patterns.AddRange(KeptGrants);
+        patterns.AddRange(GrantEverything
+            ? KeptGrants.Where(p => p.StartsWith(Core.Administration.HubAdmin.ProviderKey + "__", StringComparison.Ordinal))
+            : KeptGrants);
         return patterns;
     }
 
@@ -441,12 +458,13 @@ public sealed partial class PermissionsViewModel : ViewModelBase
 
     /// <summary>
     /// Ticks or unticks the rows on screen, filter included — "select all" inside a search means the
-    /// matches, which is what makes a long list workable.
+    /// matches, which is what makes a long list workable. Selecting never sweeps in the hub__ tools:
+    /// those are granted one deliberate tick at a time, as "Everything" leaves them.
     /// </summary>
     private void SetVisibleTools(bool granted)
     {
         _syncing = true;
-        foreach (var tool in VisibleTools)
+        foreach (var tool in VisibleTools.Where(t => !granted || !IsHubAdministration(t.Group)))
         {
             tool.IsGranted = granted;
         }

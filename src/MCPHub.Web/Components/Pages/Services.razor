@@ -1,0 +1,562 @@
+@page "/services"
+@page "/servers"
+@inherits HubPage
+@inject NavigationManager Navigation
+
+<PageTitle>Services · MCPHub Console</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Services</h1>
+        <p class="muted">The MCP servers this hub installs and runs. A server's tools reach the proxy only while it is Running.</p>
+        @if (_list is not null)
+        {
+            <p class="muted small">
+                Installed under <code>@_list.ServersFolder</code>, as @(_list.Flavor == PublishFlavor.SelfContained ? "self-contained" : "framework-dependent") builds.
+            </p>
+        }
+    </div>
+    <div class="actions">
+        @if (_list is not null)
+        {
+            <button @onclick="CheckUpdatesAsync" disabled="@(Busy || !Offers(HubTools.ServiceAction))"
+                    title="Ask GitHub for the newest release of every server">Check for updates</button>
+            <button @onclick="CheckHubUpdateAsync" disabled="@(Busy || !Offers(HubTools.ServiceAction))"
+                    title="Ask GitHub whether a newer MCPHub has been released">Check for a newer MCPHub</button>
+        }
+        else if (_fallback is not null && Offers(HubTools.CheckServiceUpdates))
+        {
+            <button @onclick="FallbackCheckUpdatesAsync" disabled="@Busy">Check for updates</button>
+        }
+        <button @onclick="ReloadAsync" disabled="@Busy">Refresh</button>
+    </div>
+</header>
+
+<HubProblem Error="Error" />
+
+@if (_message is not null)
+{
+    <div class="callout good">@_message</div>
+}
+
+@if (_hubUpdate is { } hub)
+{
+    <div class="callout @(hub.UpdateStatus == UpdateStatus.UpdateAvailable ? "warn" : "good")">
+        @switch (hub.UpdateStatus)
+        {
+            case UpdateStatus.UpdateAvailable:
+                <div>
+                    MCPHub <strong>@hub.LatestVersion</strong> is available@(hub.PublishedAt is { } published ? $" (released {published})" : ""); this hub runs @hub.CurrentVersion.
+                </div>
+                break;
+            case UpdateStatus.UpToDate:
+                <div>This hub runs MCPHub @hub.CurrentVersion, the newest release.</div>
+                break;
+            default:
+                <div>This hub runs MCPHub @hub.CurrentVersion. The newest release could not be worked out.</div>
+                break;
+        }
+        @if (!string.IsNullOrEmpty(hub.Note))
+        {
+            <div class="remedy">@hub.Note</div>
+        }
+        @if (!string.IsNullOrEmpty(hub.ReleasePageUrl))
+        {
+            <div class="remedy"><a href="@hub.ReleasePageUrl" target="_blank" rel="noopener">Release page on GitHub</a></div>
+        }
+    </div>
+}
+
+@if (Client is not null && _list is null && _fallback is null && !Offers(HubTools.Services) && !Offers(HubTools.ListServices))
+{
+    <Unavailable What="Managing services" Switch="MCPHUB_ADMINISTRATION_ENABLED" Grant="hub__*" />
+}
+else if (_list is not null)
+{
+    <div class="toolbar services-toolbar">
+        <input type="search" placeholder="Filter by name, e.g. mail" title="Matches the display name, the product name or the key"
+               @bind="_filter" @bind:event="oninput" />
+        <span class="muted small">@Visible.Count() of @_list.Services.Length servers</span>
+    </div>
+
+    <table class="grid services">
+        <thead>
+            <tr>
+                <th>Service</th>
+                <th>Port</th>
+                <th>Installed</th>
+                <th>Latest</th>
+                <th>State</th>
+                <th title="Start automatically when MCPHub starts">Auto</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (!Visible.Any())
+            {
+                <tr><td colspan="7" class="muted">No servers match that name.</td></tr>
+            }
+            @foreach (var service in Visible)
+            {
+                var working = _working.Contains(service.Name);
+                var up = IsUp(service.RunState);
+                var editors = _open.Where(o => string.Equals(o.Service, service.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+                <tr @key="service.Name">
+                    <td>
+                        <div><strong>@service.DisplayName</strong> <code class="muted">@service.Key</code></div>
+                        <div class="muted small">@service.Description</div>
+                        @foreach (var file in service.ConfigFiles.Where(f => f.Problem is not null))
+                        {
+                            <div class="config-problem small">@(service.ConfigFiles.Length > 1 ? file.Label + ": " : "")@file.Problem</div>
+                        }
+                    </td>
+                    <td>@(service.Port?.ToString() ?? "auto")</td>
+                    <td>@(service.InstalledVersion ?? "—")</td>
+                    <td>
+                        @(service.LatestVersion ?? "—")
+                        @if (service.UpdateStatus == UpdateStatus.UpdateAvailable)
+                        {
+                            <span class="badge warn" title="A newer release is on GitHub">update</span>
+                        }
+                    </td>
+                    <td>
+                        <span class="badge @StateClass(service.RunState) state">@service.RunState</span>
+                        @if (service.ProcessId is { } pid)
+                        {
+                            <div class="muted small">pid @pid@(service.StartedAt is { } started ? " · up " + Uptime(started) : "")</div>
+                        }
+                    </td>
+                    <td>
+                        <input type="checkbox" checked="@service.AutoStart"
+                               disabled="@(working || !Offers(HubTools.SetAutoStart))"
+                               title="Start @service.DisplayName automatically when MCPHub starts"
+                               aria-label="Start @service.DisplayName automatically"
+                               @onchange="e => SetAutoStartAsync(service, e.Value is true)" />
+                    </td>
+                    <td class="row-actions">
+                        @if (working)
+                        {
+                            <span class="muted small" title="Installing or updating can take a few minutes">Working…</span>
+                        }
+                        else
+                        {
+                            var act = Offers(HubTools.ServiceAction);
+                            <button disabled="@(!act || service.RunState is ServiceRunState.Starting or ServiceRunState.Stopping)"
+                                    title="@InstallTitle(service)"
+                                    @onclick="() => AskInstall(service)">@InstallLabel(service)</button>
+                            @if (service.Installed)
+                            {
+                                <button disabled="@(!act || !(up || service.RunState is ServiceRunState.Stopped or ServiceRunState.Faulted))"
+                                        title="@(up ? "Stop the server and start it again" : "Start the server")"
+                                        @onclick="@(() => ActAsync(service, up ? "restart" : "start"))">@(up ? "Restart" : "Start")</button>
+                                <button disabled="@(!act || !up)" @onclick="@(() => ActAsync(service, "stop"))">Stop</button>
+                            }
+                            @if (service.ConfigFiles.Length == 1)
+                            {
+                                var file = service.ConfigFiles[0];
+                                <button disabled="@(!CanOpen(service, file))" title="@FileTip(service, file)"
+                                        @onclick="() => Open(service, file)">Config</button>
+                            }
+                            else if (service.ConfigFiles.Length > 1)
+                            {
+                                <button title="This server reads several configuration files" aria-expanded="@(_menuFor == service.Name)"
+                                        @onclick="() => ToggleMenu(service)">Config @(_menuFor == service.Name ? "⌃" : "⌄")</button>
+                            }
+                            <button disabled="@(!Offers(HubTools.ReadLog))" title="This server's output this session"
+                                    @onclick="() => Navigation.NavigateTo(LogsUrl(service))">Logs</button>
+                        }
+                    </td>
+                </tr>
+                @if (editors.Count > 0 || _menuFor == service.Name)
+                {
+                    <tr class="editor-row" @key="service.Name + '|'">
+                        <td colspan="7">
+                            @if (_menuFor == service.Name)
+                            {
+                                <div class="config-menu">
+                                    <span class="muted small">@service.DisplayName reads these configuration files:</span>
+                                    <div class="config-choices" role="menu">
+                                        @foreach (var file in service.ConfigFiles)
+                                        {
+                                            <button role="menuitem" disabled="@(!CanOpen(service, file))" title="@FileTip(service, file)"
+                                                    @onclick="() => Open(service, file)">
+                                                <span>@file.Label</span>
+                                                <span class="muted small">@file.FileName</span>
+                                                @if (file.Problem is not null)
+                                                {
+                                                    <span class="config-problem small">@file.Problem</span>
+                                                }
+                                                else if (FileState(service, file) is { } state)
+                                                {
+                                                    <span class="muted small">@state</span>
+                                                }
+                                            </button>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                            @foreach (var open in editors)
+                            {
+                                var file = service.ConfigFiles.FirstOrDefault(f => string.Equals(f.FileName, open.File, StringComparison.OrdinalIgnoreCase));
+                                @if (file is not null)
+                                {
+                                    <ConfigEditor @key="open" Service="service" ConfigFile="file"
+                                                  OnClose="() => Close(open)" OnChanged="RefreshListAsync" />
+                                }
+                            }
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+    <p class="muted small">
+        Install, update and reinstall download a release from GitHub and can take a few minutes; the row says
+        Working… until the hub answers. Updating keeps a server's configuration files.
+    </p>
+}
+else if (_fallback is not null)
+{
+    @* A user with only the agent-management grants (mcphub__*): what an agent may do, no more. *@
+    <div class="callout warn">
+        Only the agent-management tools are offered to you, so configuration files, auto-start and logs are not shown.
+        Grant <code>hub__*</code> for the full page.
+    </div>
+
+    <div class="toolbar services-toolbar">
+        <input type="search" placeholder="Filter by name or key" @bind="_filter" @bind:event="oninput" />
+        <span class="muted small">@FallbackVisible.Count() of @_fallback.Count servers</span>
+    </div>
+
+    <table class="grid">
+        <thead>
+            <tr><th>Server</th><th>Installed</th><th>Latest</th><th>State</th><th>Port</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var service in FallbackVisible)
+            {
+                var working = _working.Contains(service.Key);
+                <tr>
+                    <td>
+                        <div><strong>@service.DisplayName</strong> <code class="muted">@service.Key</code></div>
+                        <div class="muted small">@service.Description</div>
+                    </td>
+                    <td>@(service.InstalledVersion ?? "—")</td>
+                    <td>
+                        @(service.LatestVersion ?? "—")
+                        @if (service.UpdateStatus == UpdateStatus.UpdateAvailable)
+                        {
+                            <span class="badge warn">update</span>
+                        }
+                    </td>
+                    <td><span class="badge @StateClass(service.RunState)">@service.RunState</span></td>
+                    <td>@(service.Port?.ToString() ?? "auto")</td>
+                    <td class="row-actions">
+                        @if (working)
+                        {
+                            <span class="muted small">Working…</span>
+                        }
+                        else if (!service.Installed)
+                        {
+                            <button disabled="@(!Offers(HubTools.Install))" @onclick="() => FallbackActAsync(HubTools.Install, service, new { service = service.Key, start = true })">Install</button>
+                        }
+                        else
+                        {
+                            @if (IsUp(service.RunState))
+                            {
+                                <button disabled="@(!Offers(HubTools.Restart))" @onclick="() => FallbackActAsync(HubTools.Restart, service, new { service = service.Key })">Restart</button>
+                                <button disabled="@(!Offers(HubTools.Stop))" @onclick="() => FallbackActAsync(HubTools.Stop, service, new { service = service.Key })">Stop</button>
+                            }
+                            else
+                            {
+                                <button disabled="@(!Offers(HubTools.Start))" @onclick="() => FallbackActAsync(HubTools.Start, service, new { service = service.Key })">Start</button>
+                            }
+                            <button disabled="@(!Offers(HubTools.Update))" @onclick="() => FallbackActAsync(HubTools.Update, service, new { service = service.Key })">Update</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <p class="muted small">
+        Buttons the hub does not offer you are disabled: starting and stopping need
+        <code>MCPHUB_AGENT_MANAGEMENT_CONTROL</code>, installing and updating <code>MCPHUB_AGENT_MANAGEMENT_INSTALL</code>.
+    </p>
+}
+
+<Confirm Question="@_question" ConfirmLabel="@_confirmLabel" OnConfirm="ConfirmedAsync" OnCancel="() => _question = null" />
+
+@code {
+    private sealed record OpenEditor(string Service, string File);
+
+    private HubServiceList? _list;
+    private List<ServiceSummary>? _fallback;
+    private string _filter = string.Empty;
+    private string? _message;
+    private HubUpdateResult? _hubUpdate;
+    private string? _menuFor;
+    private readonly List<OpenEditor> _open = [];
+    private readonly HashSet<string> _working = new(StringComparer.OrdinalIgnoreCase);
+
+    private string? _question;
+    private string _confirmLabel = "Confirm";
+    private Func<Task>? _confirmed;
+
+    private IEnumerable<HubService> Visible => (_list?.Services ?? []).Where(s =>
+        _filter.Length == 0
+        || s.DisplayName.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+        || s.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+        || s.Key.Contains(_filter, StringComparison.OrdinalIgnoreCase));
+
+    private IEnumerable<ServiceSummary> FallbackVisible => (_fallback ?? []).Where(s =>
+        _filter.Length == 0
+        || s.Key.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+        || s.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+        || s.DisplayName.Contains(_filter, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        if (client.Has(HubTools.Services))
+        {
+            _fallback = null;
+            await LoadListAsync(client);
+        }
+        else
+        {
+            _list = null;
+            _fallback = client.Has(HubTools.ListServices)
+                ? (await client.CallAsync<ServiceListResult>(HubTools.ListServices)).Services
+                : null;
+        }
+    }
+
+    private async Task LoadListAsync(HubClient client)
+    {
+        _list = await client.CallAsync<HubServiceList>(HubTools.Services);
+
+        // An editor whose file the server no longer lists has nothing to edit.
+        _open.RemoveAll(o => !_list.Services.Any(s =>
+            string.Equals(s.Name, o.Service, StringComparison.OrdinalIgnoreCase)
+            && s.ConfigFiles.Any(f => string.Equals(f.FileName, o.File, StringComparison.OrdinalIgnoreCase))));
+    }
+
+    /// <summary>After an editor saved or restarted: the list again, without touching the page's message.</summary>
+    private Task RefreshListAsync() => RunAsync(LoadListAsync);
+
+    // ---- actions ------------------------------------------------------------------------------
+
+    private void AskInstall(HubService service)
+    {
+        if (!service.Installed)
+        {
+            Ask($"Install {service.DisplayName}? MCPHub downloads its newest release from GitHub; this can take a few minutes.",
+                "Install", () => ActAsync(service, "install"));
+        }
+        else if (service.UpdateStatus == UpdateStatus.UpdateAvailable)
+        {
+            Ask($"Update {service.DisplayName} from {service.InstalledVersion} to {service.LatestVersion}? " +
+                "It is stopped while the new release is installed, and started again if it was running. " +
+                "Its configuration files are kept. This can take a few minutes.",
+                "Update", () => ActAsync(service, "update"));
+        }
+        else
+        {
+            Ask($"Reinstall {service.DisplayName} {service.InstalledVersion}? MCPHub downloads the release again and replaces the installed files; " +
+                "it is stopped meanwhile and started again if it was running. Its configuration files are kept. This can take a few minutes.",
+                "Reinstall", () => ActAsync(service, "update", force: true));
+        }
+    }
+
+    private async Task ActAsync(HubService service, string action, bool force = false)
+    {
+        _message = null;
+        _menuFor = null;
+        _working.Add(service.Name);
+        try
+        {
+            await RunAsync(async client =>
+            {
+                object arguments = force
+                    ? new { service = service.Name, action, force = true }
+                    : new { service = service.Name, action };
+                var result = await client.CallAsync<ServiceActionResult>(HubTools.ServiceAction, arguments);
+                _message = result.Message;
+                await LoadListAsync(client);
+                // A server that started or stopped changes the tools the proxy offers.
+                await client.RefreshToolsAsync();
+            });
+        }
+        finally
+        {
+            _working.Remove(service.Name);
+        }
+    }
+
+    private async Task SetAutoStartAsync(HubService service, bool enabled)
+    {
+        _message = null;
+        await RunAsync(async client =>
+        {
+            var result = await client.CallAsync<HubAdminChange>(HubTools.SetAutoStart, new { service = service.Name, enabled });
+            _message = result.Message;
+            Replace(service with { AutoStart = enabled });
+        });
+
+        // A refused change leaves the box as the hub has it.
+        if (Error is not null)
+            Replace(service);
+    }
+
+    private Task CheckUpdatesAsync() => RunAsync(async client =>
+    {
+        _message = null;
+        var result = await client.CallAsync<ServiceUpdateCheckResult>(HubTools.ServiceAction, new { action = "check_updates" });
+        await LoadListAsync(client);
+        _message = UpdateSummary(result);
+    });
+
+    private Task CheckHubUpdateAsync() => RunAsync(async client =>
+    {
+        _hubUpdate = null;
+        _hubUpdate = await client.CallAsync<HubUpdateResult>(HubTools.ServiceAction, new { action = "check_hub_update" });
+    });
+
+    private void Replace(HubService updated)
+    {
+        if (_list is null)
+            return;
+        _list = _list with
+        {
+            Services = [.. _list.Services.Select(s => string.Equals(s.Name, updated.Name, StringComparison.OrdinalIgnoreCase) ? updated : s)],
+        };
+    }
+
+    private static string UpdateSummary(ServiceUpdateCheckResult result) =>
+        $"Checked {result.Checked} server(s); GitHub answered for {result.Reachable}; {result.UpdatesAvailable} update(s) available."
+        + (result.Note is { Length: > 0 } note ? " " + note : string.Empty);
+
+    // ---- configuration files ------------------------------------------------------------------
+
+    private bool CanOpen(HubService service, HubConfigFile file) =>
+        Offers(HubTools.ReadConfig) && file.Problem is null && file.Path is not null && (file.Exists || file.HasTemplate || service.Installed);
+
+    private static string? FileState(HubService service, HubConfigFile file) =>
+        file.Exists ? null
+        : file.HasTemplate ? "not created yet; opening copies the template"
+        : service.Installed ? "missing; saving creates it"
+        : "install the server first";
+
+    private string FileTip(HubService service, HubConfigFile file)
+    {
+        if (!Offers(HubTools.ReadConfig))
+            return "The hub does not offer hub__read_config to you.";
+        if (file.Problem is not null)
+            return file.Problem;
+        var tip = $"{file.Path ?? file.FileName}\n{file.Source}";
+        return FileState(service, file) is { } state ? tip + "\n" + state : tip;
+    }
+
+    private void ToggleMenu(HubService service) => _menuFor = _menuFor == service.Name ? null : service.Name;
+
+    private void Open(HubService service, HubConfigFile file)
+    {
+        _menuFor = null;
+        var open = new OpenEditor(service.Name, file.FileName);
+        if (!_open.Contains(open))
+            _open.Add(open);
+    }
+
+    private void Close(OpenEditor open) => _open.Remove(open);
+
+    private static string LogsUrl(HubService service) => "logs?source=" + Uri.EscapeDataString(service.Name);
+
+    // ---- agent-management fallback ------------------------------------------------------------
+
+    private async Task FallbackActAsync(string tool, ServiceSummary service, object arguments)
+    {
+        _message = null;
+        _working.Add(service.Key);
+        try
+        {
+            await RunAsync(async client =>
+            {
+                var result = await client.CallAsync<ServiceActionResult>(tool, arguments);
+                _message = result.Message;
+                FallbackReplace(result.Service);
+                await client.RefreshToolsAsync();
+            });
+        }
+        finally
+        {
+            _working.Remove(service.Key);
+        }
+    }
+
+    private Task FallbackCheckUpdatesAsync() => RunAsync(async client =>
+    {
+        var result = await client.CallAsync<ServiceUpdateCheckResult>(HubTools.CheckServiceUpdates);
+        foreach (var service in result.Services)
+            FallbackReplace(service);
+        _message = UpdateSummary(result);
+    });
+
+    private void FallbackReplace(ServiceSummary updated)
+    {
+        if (_fallback is null || string.IsNullOrEmpty(updated.Key))
+            return;
+        var index = _fallback.FindIndex(s => string.Equals(s.Key, updated.Key, StringComparison.OrdinalIgnoreCase));
+        if (index >= 0)
+            _fallback[index] = updated;
+    }
+
+    // ---- shared -------------------------------------------------------------------------------
+
+    private void Ask(string question, string label, Func<Task> then)
+    {
+        _question = question;
+        _confirmLabel = label;
+        _confirmed = then;
+    }
+
+    private async Task ConfirmedAsync()
+    {
+        var then = _confirmed;
+        _question = null;
+        _confirmed = null;
+        if (then is not null)
+            await then();
+    }
+
+    private static bool IsUp(ServiceRunState state) =>
+        state is ServiceRunState.Running or ServiceRunState.Starting or ServiceRunState.Unhealthy;
+
+    private static string InstallLabel(HubService service) =>
+        !service.Installed ? "Install"
+        : service.UpdateStatus == UpdateStatus.UpdateAvailable ? "Update"
+        : "Reinstall";
+
+    private static string InstallTitle(HubService service) =>
+        !service.Installed ? "Download and install the newest release (can take a few minutes)"
+        : service.UpdateStatus == UpdateStatus.UpdateAvailable ? $"Install {service.LatestVersion}, keeping the configuration (can take a few minutes)"
+        : "Download and install the current release again, keeping the configuration (can take a few minutes)";
+
+    private static string Uptime(DateTimeOffset started)
+    {
+        var span = DateTimeOffset.Now - started;
+        if (span < TimeSpan.FromMinutes(1))
+            return "under a minute";
+        if (span < TimeSpan.FromHours(1))
+            return $"{(int)span.TotalMinutes}m";
+        if (span < TimeSpan.FromDays(1))
+            return $"{(int)span.TotalHours}h {span.Minutes}m";
+        return $"{(int)span.TotalDays}d {span.Hours}h";
+    }
+
+    private static string StateClass(ServiceRunState state) => state switch
+    {
+        ServiceRunState.Running => "good",
+        ServiceRunState.Starting or ServiceRunState.Stopping => "warn",
+        ServiceRunState.Stopped => "muted",
+        _ => "bad",
+    };
+}

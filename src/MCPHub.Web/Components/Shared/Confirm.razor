@@ -1,0 +1,30 @@
+@* A modal question before something that cannot be undone. *@
+@if (Question is not null)
+{
+    <div class="modal-backdrop">
+        <div class="modal" role="dialog" aria-modal="true">
+            <p>@Question</p>
+            <div class="actions">
+                <button class="@(Danger ? "danger" : "primary")" @onclick="OnConfirm">@ConfirmLabel</button>
+                <button @onclick="OnCancel">Cancel</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public string? Question { get; set; }
+
+    [Parameter]
+    public string ConfirmLabel { get; set; } = "Confirm";
+
+    [Parameter]
+    public bool Danger { get; set; }
+
+    [Parameter]
+    public EventCallback OnConfirm { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+}

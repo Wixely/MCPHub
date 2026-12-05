@@ -62,15 +62,16 @@ public sealed record ServiceCatalogEntry(
     ///
     /// These typically ship only as <c>.example.json</c> templates so an update cannot overwrite
     /// real data — see <see cref="ConfigFileResolver"/>, which promotes the template on first open.
+    /// Where a setting in the main configuration moves one, <see cref="ServiceConfigLocator"/> finds it.
     /// </summary>
-    public IReadOnlyList<string> ExtraConfigFileNames { get; init; } = [];
+    public IReadOnlyList<ExtraConfigFile> ExtraConfigFiles { get; init; } = [];
 
-    /// <summary>Primary config plus any extras, in display order.</summary>
+    /// <summary>Primary config plus the default name of each extra, in display order.</summary>
     public IReadOnlyList<string> AllConfigFileNames =>
-        [ConfigFileName, .. ExtraConfigFileNames];
+        [ConfigFileName, .. ExtraConfigFiles.Select(f => f.DefaultFileName)];
 
     /// <summary>True when this product reads more than one config file.</summary>
-    public bool HasExtraConfigFiles => ExtraConfigFileNames.Count > 0;
+    public bool HasExtraConfigFiles => ExtraConfigFiles.Count > 0;
 
     /// <summary>
     /// Short lowercase slug used to namespace this server's tools in the proxy (product name minus the
@@ -123,5 +124,16 @@ public sealed record ServiceCatalogEntry(
     /// </summary>
     public string AssetFileName(string osToken, string flavorToken, string versionTag)
         => AssetFileNameOverride?.Invoke(osToken, flavorToken, versionTag)
-           ?? $"{Name}-{osToken}-x64-{flavorToken}-v{versionTag.TrimStart('v')}.zip";
+           ?? DefaultAssetFileName(osToken, flavorToken, versionTag);
+
+    /// <summary>
+    /// Asset name to look for when a release has no asset named by <see cref="AssetFileName"/> — for a
+    /// product that changed its naming, so releases published before the change still install. Same
+    /// arguments as <see cref="AssetFileNameOverride"/>; <see langword="null"/> means no fallback.
+    /// </summary>
+    public Func<string, string, string, string>? LegacyAssetFileName { get; init; }
+
+    /// <summary>The MCPSharp default, <c>{Name}-{os}-x64-{flavor}-v{ver}.zip</c>.</summary>
+    public string DefaultAssetFileName(string osToken, string flavorToken, string versionTag)
+        => $"{Name}-{osToken}-x64-{flavorToken}-v{versionTag.TrimStart('v')}.zip";
 }

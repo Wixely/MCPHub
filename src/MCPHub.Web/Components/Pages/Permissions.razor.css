@@ -1,0 +1,15 @@
+.grid tr.selected td { box-shadow: inset 3px 0 0 var(--accent); background: var(--accent-soft); }
+
+.chip.admin { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+
+.orphans { margin-top: 8px; }
+
+.editor-card { margin-top: 18px; }
+.editor-card h2 { margin-top: 0; }
+.editor-card h2:focus { outline: none; }
+
+.pinned { margin-top: 4px; font-weight: 600; font-size: 12px; }
+
+.explain-actions { margin-top: 10px; }
+
+.inline-form select { min-width: 0; max-width: 100%; }

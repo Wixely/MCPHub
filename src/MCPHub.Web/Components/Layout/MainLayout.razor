@@ -1,0 +1,42 @@
+@inherits LayoutComponentBase
+@inject HubConsoleOptions Hub
+
+<div class="shell">
+    <nav class="rail">
+        <a class="brand" href="">
+            <img src="logo.png" alt="" width="30" height="30" />
+            <span class="brand-name">MCPHub<small>Console</small></span>
+        </a>
+        <NavLink href="" Match="NavLinkMatch.All">Overview</NavLink>
+        <NavLink href="services">Services</NavLink>
+        <NavLink href="logs">Logs</NavLink>
+        <NavLink href="proxy">Proxy</NavLink>
+        <NavLink href="diagnostics">Diagnostics</NavLink>
+        <NavLink href="recipes">Recipes</NavLink>
+        <NavLink href="users">Users</NavLink>
+        <NavLink href="router">Router</NavLink>
+        <NavLink href="permissions">Permissions</NavLink>
+        <NavLink href="settings">Settings</NavLink>
+
+        <div class="rail-foot">
+            <div class="muted small" title="@Hub.Endpoint">@Hub.Endpoint.Authority</div>
+            <AuthorizeView>
+                <Authorized>
+                    <form method="post" action="logout">
+                        <AntiforgeryToken />
+                        <button type="submit" class="link">Sign out</button>
+                    </form>
+                </Authorized>
+            </AuthorizeView>
+        </div>
+    </nav>
+
+    <main class="page">
+        @Body
+    </main>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    The connection to this page was lost.
+    <a href="." class="reload">Reload</a>
+</div>

@@ -93,6 +93,8 @@
                 <StackPanel Grid.Column="0" Spacing="2" Margin="0,0,8,0">
                   <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
                   <TextBlock Text="{Binding Description}" Opacity="0.6" FontSize="12" TextWrapping="Wrap"/>
+                  <TextBlock Text="{Binding ConfigProblem}" IsVisible="{Binding HasConfigProblem}"
+                             Foreground="#F0846B" FontSize="11" TextWrapping="Wrap"/>
                 </StackPanel>
 
                 <TextBlock Grid.Column="1" Text="{Binding PortText}" VerticalAlignment="Center" Opacity="0.85"/>

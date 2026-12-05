@@ -21,15 +21,51 @@ services:
       # The users__ and permissions__ tools, so another application — Banter, say — can add users
       # and grant tools over the same MCP endpoint it uses for everything else. Off without this.
       MCPHUB_ADMINISTRATION_ENABLED: "true"
+      # A key of your own that reaches the proxy with every tool (and the users__/permissions__ tools
+      # even with the switch above off) — the way into a fresh hub, and back in if every user key is
+      # lost. At least 24 characters, e.g. `openssl rand -base64 32`. Prefer the secret file:
+      # MCPHUB_ADMIN_KEY_FILE: /run/secrets/mcphub_admin_key
+      # MCPHUB_ADMIN_KEY: change-me-to-a-long-random-string
     volumes:
       - mcphub-config:/config
       - mcphub-data:/data
+    # secrets:
+    #   - mcphub_admin_key
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
 
+  # A web page for administering the hub above — everything the desktop app's pages do: services and
+  # their config files, logs, the proxy, diagnostics, recipes, users, the Router, permissions, settings,
+  # and backup/restore in the desktop's archive format. It reaches the hub over the compose network and
+  # does everything through the hub's tools, as whoever signs in: the admin key gets all of it; a user
+  # needs users__*, permissions__* and hub__* granted (hub__ by name — '*' does not include it).
+  console:
+    build:
+      context: ../..
+      dockerfile: src/MCPHub.Web/Dockerfile
+    depends_on:
+      - mcphub
+    ports:
+      # Loopback, like the hub. Serve it wider only behind HTTPS: the sign-in carries a hub key.
+      - "127.0.0.1:5880:8080"
+    environment:
+      MCPHUB_URL: http://mcphub:5800/mcp
+    volumes:
+      - mcphub-console-keys:/keys
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+# secrets:
+#   mcphub_admin_key:
+#     file: ./mcphub_admin_key.txt
+
 volumes:
   mcphub-config:
   mcphub-data:
+  mcphub-console-keys:

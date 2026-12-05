@@ -9,9 +9,12 @@ namespace MCPHub.App.ViewModels;
 public sealed partial class ConfigFileViewModel : ViewModelBase
 {
     private readonly Action<string> _open;
+    private readonly Func<string>? _describe;
 
-    public ConfigFileViewModel(string fileName, string displayName, bool isPrimary, Action<string> open)
+    public ConfigFileViewModel(string fileName, string displayName, bool isPrimary, Action<string> open,
+        Func<string>? describe = null)
     {
+        _describe = describe;
         FileName = fileName;
         DisplayName = displayName;
         IsPrimary = isPrimary;
@@ -27,8 +30,11 @@ public sealed partial class ConfigFileViewModel : ViewModelBase
     /// <summary>True for the service's own <c>{Name}.json</c>.</summary>
     public bool IsPrimary { get; }
 
-    /// <summary>Tooltip: the actual file name, so the friendly label is never ambiguous.</summary>
-    public string ToolTip => FileName;
+    /// <summary>
+    /// Tooltip: the file this entry opens, so the friendly label is never ambiguous. Worked out when
+    /// asked, because a setting in the main configuration can move it while MCPHub runs.
+    /// </summary>
+    public string ToolTip => _describe?.Invoke() ?? FileName;
 
     [RelayCommand]
     private void Open() => _open(FileName);

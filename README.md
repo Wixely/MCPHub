@@ -201,6 +201,8 @@ Every user is listed whether or not it has been given anything, since a user wit
 
 [DaggerAgent](https://github.com/Wixely/DaggerAgent) is an LLM agent that drives the whole suite through the proxy. Install it here and MCPHub wires it to the proxy for you. Run it as an interactive CLI, a web UI, or a background job poller.
 
+DaggerAgent publishes a build for each .NET version, and MCPHub installs the **.NET 11** one (releases from before v1.17.0 have a single build, which MCPHub still installs). With **Download self-contained builds** turned off, that means the .NET 11 runtime must be installed.
+
 ![The Agent page](docs/screenshots/03-agent.png)
 
 ### Engine
@@ -293,6 +295,8 @@ The proxy's MCP `instructions` describe the granted capabilities to a connecting
 
 **Check for updates** on the Services page refreshes every row. Where an update is waiting the button becomes **Update**; click it and MCPHub stops the server, replaces the binaries, keeps your config, and starts it again if it was running.
 
+Before an update touches anything, every config file that server uses is copied into a folder of its own: `config-backups/<Server>/<date>-<time>_<old>-to-<new>/` in MCPHub's data folder (`%LocalAppData%\MCPHub` on Windows, `~/.local/share/MCPHub` on Linux, `/data` in a container). That includes the main config, its `.Local` and environment overrides, and secondary files such as Remote Admin's inventories, wherever its config points them. Files from the servers folder keep their path under `install/`; files from elsewhere go under `external/<n>/`; `manifest.json` lists where each one came from. If any of them can't be copied, the update stops before anything is overwritten.
+
 MCPHub updates itself the same way from the **Updates** page.
 
 ## Running it headless
@@ -332,6 +336,8 @@ Point an MCP client at `http://127.0.0.1:5800/mcp`, exactly as for the desktop.
 | `MCPHUB_ROUTER_BIND` | What the Router binds. The same variable name the standalone Router host used. |
 | `MCPHUB_ROUTER_PORT` | The Router's port inside the container. 5801 by default. |
 | `MCPHUB_ADMINISTRATION_ENABLED` | Exposes `users__*` and `permissions__*`, so another application can add users and grant tools over the same endpoint. **Off unless set** — the same variable, with the same meaning, as the desktop's switch. |
+| `MCPHUB_ADMIN_KEY` | An admin key you define. A caller presenting it as `Authorization: Bearer <key>` gets every tool, whatever the grants say, and the `users__*` / `permissions__*` / `hub__*` tools even with administration off. At least 24 characters, except when `DOTNET_ENVIRONMENT=Development`, where a shorter key is accepted with a warning. Unset by default. |
+| `MCPHUB_ADMIN_KEY_FILE` | The same, read from a file. Use this with a Docker secret. Set one of the two, not both. |
 
 A port that is not a port stops the process rather than binding a different one, and so does asking
 for both listeners on one address and port — Kestrel's own answer to that is a bind error naming
@@ -347,6 +353,8 @@ sources read instead.
 The listener is the deployment's: a port chosen on somebody's desktop and carried in on a mounted
 config would leave the published port pointing at nothing, so the environment wins and the proxy
 starts whatever `StartProxyOnLaunch` says. A container is running because somebody started it.
+
+**The admin key.** Set `MCPHUB_ADMIN_KEY_FILE` (or `MCPHUB_ADMIN_KEY`) and that key reaches the proxy as administrator. Use it to set up a fresh hub before any user exists, or to get back in if every user key is lost. It is not a user, so it never appears on the Users page, and nothing done to users can lock it out. Change it by changing the deployment. It does not switch on features the deployment left off: `MCPHUB_AGENT_MANAGEMENT_*` and `MCPHUB_RECIPES_*` still decide whether those tools exist at all. The hub refuses to start if both variables are set, if the file can't be read, or if the key is shorter than 24 characters.
 
 **Setting one up from another application.** With administration on, everything below is MCP tool
 calls against `/mcp` — no second API, no second authentication story:
@@ -366,6 +374,32 @@ and an image that can run what it downloads, which is a deployment's decision ra
 The [headless Router sample](samples/HeadlessRouter/README.md) still exists for one case this image
 does not cover: configuration mounted **read-only**, with keys read from secret files or the
 environment and nothing written back. This image writes — that is what makes it administrable.
+
+### The web console
+
+`src/MCPHub.Web` runs a headless hub from a browser, with the desktop's pages: **Services** (install, start, stop, update, auto-start, and editing every config file a server reads), **Logs**, **Proxy** (connected servers, refreshing them, servers you add yourself and their tokens), **Diagnostics**, **Recipes**, **Users**, **Router**, **Permissions** and **Settings**, including backup and restore. The compose file runs it beside the hub on `http://127.0.0.1:5880`.
+
+It has no back door into the hub and holds no key of its own. It is an MCP client of `/mcp`, like Banter: you sign in with a key, and every page is a tool call as that key's user. Most pages use the `hub__*` tools, which read config files and logs and restore settings. So they go only to the **admin key** and to users granted `hub__*` (or a single `hub__` tool) by name. A `*` grant does not include them, and neither does letting unauthenticated callers in. They also need administration on, like `users__*` and `permissions__*`.
+
+The quickest setup is the admin key: set `MCPHUB_ADMIN_KEY_FILE` on the hub and sign in to the console with that key. Without one:
+
+1. Start the hub with `MCPHUB_ADMINISTRATION_ENABLED=true`.
+2. While the hub still allows unauthenticated callers, sign in to the console with the key field empty, add a user for yourself on **Users**, and copy its key. It is shown once.
+3. That empty sign-in can't reach the `hub__` tools, so on **Permissions** grant your user `users__*`, `permissions__*` and `hub__*`. Then **Require a key**, sign out, and sign back in with your key.
+
+**What the container decides.** The proxy's and the Router's address and port, and `MCPHUB_ADMINISTRATION_ENABLED` when it's set, come from the container's environment. The hub writes them over its stored settings at every start. The console shows them as locked, refuses to change them, and puts them back after a restore. The `MCPHUB_AGENT_MANAGEMENT_*` and `MCPHUB_RECIPES_*` variables lock their switches the same way. There is no button to stop the proxy or move it, because the console reaches the hub through it.
+
+**Backups** are the same archive the desktop's Settings page writes, so settings move between the desktop app and a container in both directions. Archives now include a **Permissions** category (grants, whether callers need a key, and the administration switch). An MCPHub older than this release refuses an archive that contains it, so leave Permissions unticked when exporting for an older one.
+
+Saving a config file from the console first copies every config file that server reads into `config-backups/` under the data folder, as an update does.
+
+| Environment variable | Meaning |
+| --- | --- |
+| `MCPHUB_URL` | The hub's MCP endpoint. `http://mcphub:5800/mcp` in the image. |
+| `MCPHUB_WEB_KEYS_DIR` | Where the console keeps the keys that encrypt its sign-in cookie, which carries your hub key. `/keys` in the image; mount it, or every restart signs everyone out. |
+| `ASPNETCORE_HTTP_PORTS` | The console's port inside the container. 8080 by default. |
+
+Your hub key travels in that cookie, so publish the console beyond loopback only behind HTTPS.
 
 ## Where things live
 

@@ -40,6 +40,7 @@ public sealed class PermissionsViewModelTests : IDisposable
         new ToolGroup("redis", "Redis", ToolGroupKind.Service, true, ["redis__get", "redis__set"]),
         new ToolGroup("offline", "Offline service", ToolGroupKind.Service, false, []),
         new ToolGroup("recipes", "Recipes", ToolGroupKind.Hub, true, ["recipes__list"]),
+        new ToolGroup("hub", "Hub administration", ToolGroupKind.Hub, true, ["hub__logs", "hub__read_config"]),
     ]);
 
     private sealed class StubCatalog(IReadOnlyList<ToolGroup> groups) : IToolCatalog
@@ -262,7 +263,7 @@ public sealed class PermissionsViewModelTests : IDisposable
         vm.SelectedUser = vm.Rows.Single();
 
         vm.GrantEverything = true;
-        Assert.All(vm.Groups, g => Assert.True(g.IsGranted));
+        Assert.All(vm.Groups.Where(g => g.Key != "hub"), g => Assert.True(g.IsGranted));
         vm.SaveCommand.Execute(null);
         Assert.Equal(["*"], r.Store.GrantsFor(issued.User.Id)!.Tools);
 
@@ -271,6 +272,31 @@ public sealed class PermissionsViewModelTests : IDisposable
         Assert.False(vm.GrantEverything);
         vm.SaveCommand.Execute(null);
         Assert.DoesNotContain("*", r.Store.GrantsFor(issued.User.Id)!.Tools);
+    }
+
+    /// <summary>
+    /// '*' does not reach the hub__ administration tools, so "Everything" neither ticks them nor stands
+    /// in for them: a user given both keeps both, and unticking hub__ leaves Everything on.
+    /// </summary>
+    [Fact]
+    public void Everything_leaves_the_hub_administration_tools_to_be_granted_by_name()
+    {
+        var issued = Build().Users.Create("operator");
+        var r = Build();
+        var vm = r.Vm;
+        vm.SelectedUser = vm.Rows.Single();
+
+        vm.GrantEverything = true;
+        Assert.False(Group(vm, "hub").IsGranted);
+
+        Group(vm, "hub").IsGranted = true;
+        vm.SaveCommand.Execute(null);
+        Assert.Equal(["*", "hub__*"], r.Store.GrantsFor(issued.User.Id)!.Tools);
+
+        Group(vm, "hub").IsGranted = false;
+        Assert.True(vm.GrantEverything);
+        vm.SaveCommand.Execute(null);
+        Assert.Equal(["*"], r.Store.GrantsFor(issued.User.Id)!.Tools);
     }
 
     /// <summary>

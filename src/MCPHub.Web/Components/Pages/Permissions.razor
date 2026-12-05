@@ -1,0 +1,393 @@
+@page "/permissions"
+@inherits HubPage
+
+<PageTitle>Permissions · MCPHub Console</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Permissions</h1>
+        <p class="muted">Which tools each user may call through the proxy. Changes apply on that user's next call. Users and their keys are on <a href="users">Users</a>.</p>
+    </div>
+    <button @onclick="ReloadAsync" disabled="@Busy">Refresh</button>
+</header>
+
+<HubProblem Error="Error" />
+
+@if (_message is not null)
+{
+    <div class="callout good">@_message</div>
+}
+
+@if (Client is not null && !Offers(HubTools.PermissionsListGrants))
+{
+    <Unavailable What="Managing permissions" Switch="MCPHUB_ADMINISTRATION_ENABLED" Grant="permissions__*" />
+}
+else if (_status is not null && _grants is not null)
+{
+    @if (_status.LoadError is { } loadError)
+    {
+        <div class="callout bad">
+            <div><strong>Permissions are not loaded.</strong> @loadError</div>
+            <div class="remedy">No user gets any tool, and nothing here will save until the document is repaired.</div>
+        </div>
+    }
+    @if (_status.ReloadError is { } reloadError)
+    {
+        <div class="callout warn">The last edit to the permissions document on disk was not applied: @reloadError</div>
+    }
+    @if (_status.Warning is { } warning)
+    {
+        <div class="callout warn"><strong>Nothing here applies yet.</strong> @warning</div>
+    }
+
+    <section class="card wide">
+        <div class="label">Callers with no recognised key</div>
+        <div class="split">
+            <div>
+                @if (_status.AllowUnauthenticated)
+                {
+                    <div><strong>May use every tool</strong> except the <code>hub__</code> ones. Right for a single-user hub on a private network; a hub that issues keys should turn this off.</div>
+                }
+                else
+                {
+                    <div><strong>Get nothing.</strong> Only users with a key, and only the tools granted to them.</div>
+                }
+            </div>
+            @if (_status.Editable && Offers(HubTools.PermissionsSetAllowUnauthenticated))
+            {
+                <button class="@(_status.AllowUnauthenticated ? "primary" : null)" disabled="@Busy"
+                        @onclick="@(() => Ask(_status.AllowUnauthenticated
+                            ? "Turn off unauthenticated access? Any caller without a key — including clients that used to work without one — gets nothing from then on."
+                            : "Let callers with no key use every tool on this hub (except the hub__ tools)? Users and their grants are kept, but not checked while this is on.",
+                            _status.AllowUnauthenticated ? "Require a key" : "Allow everyone", !_status.AllowUnauthenticated,
+                            () => SetAllowUnauthenticatedAsync(!_status.AllowUnauthenticated)))">
+                    @(_status.AllowUnauthenticated ? "Require a key" : "Allow unauthenticated callers")
+                </button>
+            }
+        </div>
+        @if (!_status.Editable)
+        {
+            <div class="muted small">Policy is mounted read-only on this hub; change it in the deployment instead.</div>
+        }
+    </section>
+
+    <h2>Grants</h2>
+    @if (!Rows.Any())
+    {
+        <p class="muted">No users yet. <a href="users">Add one</a>, then grant it tools here.</p>
+    }
+    else
+    {
+        <table class="grid">
+            <thead><tr><th>User</th><th>Granted tools</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var row in Rows)
+                {
+                    <tr class="@(row.UserExists && row.UserEnabled ? null : "dim") @(_editing?.UserId == row.UserId ? "selected" : null)">
+                        <td>
+                            <strong>@(row.UserName.Length > 0 ? row.UserName : "(unnamed)")</strong>
+                            <div class="muted small"><code>@row.UserId</code>
+                                @if (!row.UserExists) { <span class="badge bad">deleted</span> }
+                                else if (!row.UserEnabled) { <span class="badge muted">suspended</span> }
+                            </div>
+                        </td>
+                        <td>
+                            @if (row.Tools.Length == 0)
+                            {
+                                <span class="muted">Nothing</span>
+                            }
+                            @foreach (var tool in row.Tools)
+                            {
+                                <code class="chip @(IsAdminPattern(tool) ? "admin" : null)" title="@(IsAdminPattern(tool) ? "Hub administration" : null)">@tool</code>
+                            }
+                        </td>
+                        <td class="row-actions">
+                            @if (_status.Editable)
+                            {
+                                @if (row.UserExists)
+                                {
+                                    <button disabled="@(!Offers(HubTools.PermissionsSetGrants))" @onclick="() => Edit(row)">@(_editing?.UserId == row.UserId ? "Editing" : "Edit")</button>
+                                }
+                                else if (_grants.Any(g => g.UserId == row.UserId))
+                                {
+                                    <button disabled="@(!Offers(HubTools.PermissionsClearGrants) || Busy)"
+                                            title="This user no longer exists, so the entry grants nothing."
+                                            @onclick="() => ClearAsync(row)">Remove entry</button>
+                                }
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (_status.Editable && Offers(HubTools.PermissionsClearGrants) && Orphans.Count() > 1)
+        {
+            <div class="actions orphans">
+                <button disabled="@Busy" @onclick="ClearOrphansAsync">Remove all @Orphans.Count() entries for deleted users</button>
+            </div>
+        }
+    }
+
+    @if (_editing is { } editing)
+    {
+        <section class="card wide editor-card" aria-labelledby="editor-title">
+            <h2 id="editor-title" tabindex="-1" @ref="_editorHeading">Tools for @(editing.UserName.Length > 0 ? editing.UserName : editing.UserId)</h2>
+            @if (!editing.UserEnabled)
+            {
+                <div class="callout warn">'@editing.UserName' is suspended, so none of this applies until it is restored on <a href="users">Users</a>.</div>
+            }
+            <ToolPicker @key="@($"{editing.UserId}:{_pickerVersion}")"
+                        Catalog="_catalog" CatalogPartial="_catalogPartial" Granted="editing.Tools"
+                        Busy="Busy" CanSave="Offers(HubTools.PermissionsSetGrants)"
+                        OnSave="SaveGrantsAsync" OnRevokeAll="AskRevokeAll" OnCancel="() => _editing = null" />
+        </section>
+    }
+
+    <h2>Why can't a user call a tool?</h2>
+    @if (Offers(HubTools.PermissionsExplain))
+    {
+        <p class="muted small">Several things can withhold one tool at once — a grant, a feature switch, the environment — so fixing one may change nothing. This lists them all.</p>
+        <form class="inline-form" @onsubmit="ExplainAsync">
+            <select @bind="_explainUser" aria-label="User">
+                <option value="">Choose a user…</option>
+                @foreach (var row in Rows.Where(r => r.UserExists))
+                {
+                    <option value="@row.UserId">@row.UserName</option>
+                }
+            </select>
+            <input placeholder="Tool, e.g. mcphub__install" @bind="_explainTool" list="tool-names" aria-label="Tool name" />
+            <button type="submit" disabled="@(Busy || _explainUser.Length == 0 || _explainTool.Trim().Length == 0)">Explain</button>
+        </form>
+        @if (_explanation is { } explanation)
+        {
+            <div class="callout @(explanation.Available ? "good" : "warn")">
+                <div>
+                    @if (explanation.Available)
+                    {
+                        <span><strong>@explanation.UserName</strong> can use <code>@explanation.Tool</code>.</span>
+                    }
+                    else
+                    {
+                        <span><strong>@explanation.UserName</strong> cannot use <code>@explanation.Tool</code>
+                            — @explanation.Denials.Length reason(s)@(explanation.Denials.Length > 1 ? ", all of which need fixing" : "").</span>
+                    }
+                </div>
+                @foreach (var denial in explanation.Denials)
+                {
+                    <div class="denial">
+                        <div><strong>@denial.Reason</strong></div>
+                        @if (!string.IsNullOrWhiteSpace(denial.Remedy))
+                        {
+                            <div class="remedy">@denial.Remedy</div>
+                        }
+                        @if (denial.PinnedBy is { Length: > 0 } pinned)
+                        {
+                            <div class="pinned">Set by the environment: <code>@pinned</code>. Changing it here will not help.</div>
+                        }
+                        <div class="muted small"><code>@denial.Code</code></div>
+                    </div>
+                }
+                @if (!explanation.Available && Offers(HubTools.PermissionsSetGrants) && _status.Editable
+                     && Rows.FirstOrDefault(r => r.UserExists && r.UserId == explanation.UserId) is { } explained)
+                {
+                    <div class="actions explain-actions">
+                        <button @onclick="() => Edit(explained)">Edit @explanation.UserName's grants</button>
+                    </div>
+                }
+            </div>
+        }
+    }
+    else
+    {
+        <p class="muted">Needs <code>@HubTools.PermissionsExplain</code>.</p>
+    }
+
+    <datalist id="tool-names">
+        @foreach (var name in _knownTools)
+        {
+            <option value="@name"></option>
+        }
+    </datalist>
+}
+
+<Confirm Question="@_question" ConfirmLabel="@_confirmLabel" Danger="_danger" OnConfirm="ConfirmAsync" OnCancel="() => _question = null" />
+
+@code {
+    private PermissionsStatus? _status;
+    private PermissionsGrantSummary[]? _grants;
+    private UserSummary[] _users = [];
+    private string? _message;
+
+    /// <summary>Every server and its tools, for the picker: the whole hub when diagnostics is offered,
+    /// otherwise what the signed-in user can see.</summary>
+    private IReadOnlyList<ToolPicker.PickerGroup> _catalog = [];
+    private bool _catalogPartial;
+    private string[] _knownTools = [];
+
+    private PermissionsGrantSummary? _editing;
+    private int _pickerVersion;
+    private ElementReference _editorHeading;
+    private bool _focusEditor;
+
+    private string _explainUser = string.Empty;
+    private string _explainTool = string.Empty;
+    private PermissionsExplanation? _explanation;
+
+    private string? _question;
+    private string _confirmLabel = "Confirm";
+    private bool _danger;
+    private Func<Task>? _pending;
+
+    /// <summary>Every user with their grants, including users with none and grant entries whose user is gone.</summary>
+    private IEnumerable<PermissionsGrantSummary> Rows
+    {
+        get
+        {
+            var grants = _grants ?? [];
+            var withoutEntry = _users
+                .Where(u => grants.All(g => g.UserId != u.Id))
+                .Select(u => new PermissionsGrantSummary { UserId = u.Id, UserName = u.Name, UserEnabled = u.Enabled, UserExists = true });
+            return grants.Concat(withoutEntry).OrderBy(r => !r.UserExists).ThenBy(r => r.UserName, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>Grant entries naming a user that no longer exists: they grant nothing.</summary>
+    private IEnumerable<PermissionsGrantSummary> Orphans => (_grants ?? []).Where(g => !g.UserExists);
+
+    private static bool IsAdminPattern(string pattern) =>
+        pattern.StartsWith(HubAdmin.ProviderKey + "__", StringComparison.Ordinal);
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        if (!client.Has(HubTools.PermissionsListGrants))
+        {
+            _status = null;
+            _grants = null;
+            return;
+        }
+
+        _status = await client.CallAsync<PermissionsStatus>(HubTools.PermissionsStatus);
+        _grants = (await client.CallAsync<PermissionsGrantList>(HubTools.PermissionsListGrants)).Grants;
+        _users = client.Has(HubTools.UsersList) ? (await client.CallAsync<UserList>(HubTools.UsersList)).Users : [];
+        await LoadCatalogAsync(client);
+
+        // Keep the editor on the same user. Rebuild the picker only when what is stored changed (a save,
+        // or someone else's edit), so an unrelated change on this page keeps unsaved ticks.
+        if (_editing is { } before)
+        {
+            _editing = Rows.FirstOrDefault(r => r.UserExists && r.UserId == before.UserId);
+            if (_editing is null || !_editing.Tools.SequenceEqual(before.Tools, StringComparer.Ordinal))
+                _pickerVersion++;
+        }
+    }
+
+    private async Task LoadCatalogAsync(HubClient client)
+    {
+        _catalogPartial = true;
+        _catalog = ToolPicker.FromTools(client.Tools);
+        if (client.Has(HubTools.Diagnostics))
+        {
+            try
+            {
+                _catalog = ToolPicker.FromDiagnostics(await client.CallAsync<HubDiagnostics>(HubTools.Diagnostics));
+                _catalogPartial = false;
+            }
+            catch (HubToolException)
+            {
+                // The page still works from what this user can see; the picker says the list may be incomplete.
+            }
+        }
+
+        _knownTools = _catalog.SelectMany(g => g.Tools.Select(t => t.Name))
+            .Concat(client.Tools.Select(t => t.Name))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusEditor && _editing is not null)
+        {
+            _focusEditor = false;
+            try
+            {
+                // Focus brings the editor into view: on a long list it opens below the table.
+                await _editorHeading.FocusAsync();
+            }
+            catch (Exception ex) when (ex is JSException or InvalidOperationException)
+            {
+                // Not rendered interactively yet, or gone again: nothing to scroll to.
+            }
+        }
+    }
+
+    private void Ask(string question, string label, bool danger, Func<Task> action)
+    {
+        _question = question;
+        _confirmLabel = label;
+        _danger = danger;
+        _pending = action;
+    }
+
+    private async Task ConfirmAsync()
+    {
+        var action = _pending;
+        _question = null;
+        _pending = null;
+        if (action is not null)
+            await action();
+    }
+
+    private void Edit(PermissionsGrantSummary row)
+    {
+        _message = null;
+        _editing = row;
+        _pickerVersion++;
+        _focusEditor = true;
+    }
+
+    private Task SaveGrantsAsync(string[] tools) => RunAsync(async client =>
+    {
+        if (_editing is null)
+            return;
+
+        _message = (await client.CallAsync<PermissionsChange>(HubTools.PermissionsSetGrants, new { user = _editing.UserId, tools })).Message;
+        // A change to the operator's own grants changes what this console can do.
+        await client.RefreshToolsAsync();
+        await LoadAsync(client);
+    });
+
+    private void AskRevokeAll()
+    {
+        if (_editing is not { } row)
+            return;
+        Ask($"Revoke every tool from {row.UserName}? It can use no tools until it is granted some again. Its key keeps working.",
+            "Revoke all", true, () => SaveGrantsAsync([]));
+    }
+
+    private Task ClearAsync(PermissionsGrantSummary row) => RunAsync(async client =>
+    {
+        _message = (await client.CallAsync<PermissionsChange>(HubTools.PermissionsClearGrants, new { user = row.UserId })).Message;
+        await LoadAsync(client);
+    });
+
+    private Task ClearOrphansAsync() => RunAsync(async client =>
+    {
+        var orphans = Orphans.ToList();
+        foreach (var row in orphans)
+            await client.CallAsync<PermissionsChange>(HubTools.PermissionsClearGrants, new { user = row.UserId });
+        _message = $"Removed {orphans.Count} entries for deleted users.";
+        await LoadAsync(client);
+    });
+
+    private Task SetAllowUnauthenticatedAsync(bool allowed) => RunAsync(async client =>
+    {
+        _message = (await client.CallAsync<PermissionsChange>(HubTools.PermissionsSetAllowUnauthenticated, new { allowed })).Message;
+        await LoadAsync(client);
+    });
+
+    private Task ExplainAsync() => RunAsync(async client =>
+        _explanation = await client.CallAsync<PermissionsExplanation>(
+            HubTools.PermissionsExplain, new { user = _explainUser, tool = _explainTool.Trim() }));
+}

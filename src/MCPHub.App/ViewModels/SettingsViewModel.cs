@@ -95,6 +95,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
             "The servers you added on the Proxy page. Their tokens travel only with Tokens and keys.", true),
         new(SettingsCategory.Users, "Users",
             "Who may use this hub, with each one's key hash so their existing keys keep working. Local users the archive does not mention are kept.", true),
+        new(SettingsCategory.Permissions, "Permissions",
+            "What each user may use, whether callers without a key get in, and the administration switch. Take Users with it. Importing merges grants by user.", true),
         new(SettingsCategory.Router, "Model Router routes",
             "Listener settings, model outputs, and which users may use the Router. Take Users with it, or the routes arrive naming callers this hub has never heard of. Upstream provider keys travel only with Tokens and keys.", true),
         new(SettingsCategory.Recipes, "Recipes",

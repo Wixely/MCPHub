@@ -1,0 +1,32 @@
+@* The hub's own explanation of something that did not work: its reason, and what to change. *@
+@if (Error is not null)
+{
+    <div class="callout bad" role="alert">
+        @switch (Error)
+        {
+            case HubToolException tool:
+                <div>@tool.Reason</div>
+                @if (!string.IsNullOrEmpty(tool.Remedy))
+                {
+                    <div class="remedy">@tool.Remedy</div>
+                }
+                <div class="muted small">@tool.Code</div>
+                break;
+            case HubConnectionException connection:
+                <div>@connection.Message</div>
+                @if (connection.KeyRejected)
+                {
+                    <div class="remedy"><a href="login" data-enhance-nav="false">Sign in again</a> with a current key.</div>
+                }
+                break;
+            default:
+                <div>@Error.Message</div>
+                break;
+        }
+    </div>
+}
+
+@code {
+    [Parameter]
+    public Exception? Error { get; set; }
+}

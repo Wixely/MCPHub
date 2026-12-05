@@ -1,0 +1,409 @@
+@* One user's grants as checkboxes: whole services, or tools one by one, plus patterns typed by hand.
+   Mirrors the desktop's picker. The parent re-creates it (with @key) whenever the user or the grants change. *@
+<div class="picker">
+    <fieldset class="mode" aria-label="How to choose">
+        <label><input type="radio" name="picker-mode" checked="@(!_individual)" @onchange="() => _individual = false" /> Services</label>
+        <label><input type="radio" name="picker-mode" checked="@_individual" @onchange="() => _individual = true" /> Individual tools</label>
+        <span class="muted small">@(_individual ? "Choosing tools one by one." : "Choosing whole services: a ticked service includes tools it adds later.")</span>
+    </fieldset>
+
+    @if (CatalogPartial)
+    {
+        <div class="callout warn small">
+            This list may be incomplete: it shows only the servers and tools offered to you. Every server appears here
+            when you are granted <code>@HubTools.Diagnostics</code> (by name) or sign in with the admin key. Anything
+            else can be added by name below.
+        </div>
+    }
+
+    <div class="everything">
+        <label><input type="checkbox" checked="@_everything" @onchange="e => SetEverything(e.Value is true)" />
+            <strong>Everything, including servers added later</strong> <code>*</code></label>
+        <div class="muted small">Does not include the <code>hub__</code> administration tools — grant those by name.</div>
+    </div>
+
+    @if (!_individual)
+    {
+        <ul class="groups">
+            @foreach (var group in Catalog)
+            {
+                var covered = Covered(group);
+                <li class="@(group.IsAdmin ? "admin" : null)">
+                    <label>
+                        <input type="checkbox" checked="@(covered || _whole.Contains(group.Key))" disabled="@covered"
+                               @onchange="e => SetGroup(group, e.Value is true)" />
+                        <span class="name">@group.DisplayName</span>
+                        <code class="muted">@group.Wildcard</code>
+                    </label>
+                    <span class="summary">
+                        @if (group.State is { Length: > 0 } state)
+                        {
+                            <span class="badge @StateClass(state)">@state</span>
+                        }
+                        <span class="muted small">@Summary(group)</span>
+                    </span>
+                    @if (group.IsAdmin)
+                    {
+                        <div class="callout warn small admin-note">@AdminWarning</div>
+                    }
+                </li>
+            }
+        </ul>
+        @if (Catalog.Count == 0)
+        {
+            <p class="muted">No servers to show. Add a pattern by name below.</p>
+        }
+    }
+    else
+    {
+        <div class="toolbar picker-toolbar">
+            <input type="search" placeholder="Filter by tool or server" @bind="_filter" @bind:event="oninput" aria-label="Filter tools" />
+            <button type="button" @onclick="() => SetVisible(true)" disabled="@(!VisibleTools().Any())">Select all</button>
+            <button type="button" @onclick="() => SetVisible(false)" disabled="@(!VisibleTools().Any())">Select none</button>
+        </div>
+        <div class="muted small">
+            Select all and Select none act on the tools the filter shows. Select all leaves the <code>hub__</code> tools alone.
+            Ticking every tool of a server grants the whole server, so tools it adds later are included.
+        </div>
+
+        var anyShown = false;
+        @foreach (var group in Catalog)
+        {
+            var tools = Matching(group).ToList();
+            var groupMatches = _filter.Trim().Length == 0 || Matches(group.DisplayName) || Matches(group.Key);
+            if (tools.Count == 0 && !(group.Tools.Count == 0 && groupMatches))
+            {
+                continue;
+            }
+            anyShown = true;
+            var covered = Covered(group);
+            <fieldset class="tool-group @(group.IsAdmin ? "admin" : null)">
+                <legend>
+                    <span class="name">@group.DisplayName</span>
+                    @if (group.State is { Length: > 0 } state)
+                    {
+                        <span class="badge @StateClass(state)">@state</span>
+                    }
+                    <span class="muted small">@Summary(group)</span>
+                </legend>
+                @if (group.IsAdmin)
+                {
+                    <div class="callout warn small">@AdminWarning</div>
+                }
+                @if (group.Tools.Count == 0)
+                {
+                    <div class="muted small">
+                        @(group.Available ? "It offers no tools." : "Not connected, so its tools are unknown. Grant the whole server under Services, or name a tool below.")
+                    </div>
+                }
+                @foreach (var tool in tools)
+                {
+                    <label class="tool">
+                        <input type="checkbox" checked="@(covered || IsGranted(group, tool))" disabled="@covered"
+                               @onchange="e => SetTool(group, tool, e.Value is true)" />
+                        <code>@tool.ShortName</code>
+                        @if (!string.IsNullOrWhiteSpace(tool.Description))
+                        {
+                            <span class="muted small description" title="@tool.Description">@tool.Description</span>
+                        }
+                    </label>
+                }
+            </fieldset>
+        }
+        @if (!anyShown)
+        {
+            <p class="muted">@(_filter.Trim().Length > 0 ? "No tool matches the filter." : "No tools to show. Servers offer their tools once they are connected.")</p>
+        }
+    }
+
+    <div class="kept">
+        <div class="label">Also granted</div>
+        @if (_kept.Count == 0)
+        {
+            <div class="muted small">Nothing else. Patterns this list does not know — a server that is not connected or not installed yet — appear here.</div>
+        }
+        else
+        {
+            <ul>
+                @foreach (var pattern in _kept)
+                {
+                    <li>
+                        <code>@pattern</code>
+                        @if (pattern.StartsWith(HubAdmin.ProviderKey + "__", StringComparison.Ordinal))
+                        {
+                            <span class="badge warn">administration</span>
+                        }
+                        <button type="button" class="link" @onclick="() => _kept.Remove(pattern)">Remove</button>
+                    </li>
+                }
+            </ul>
+            <div class="muted small">Named by hand, for servers that are not connected or not installed yet. Kept as typed.</div>
+        }
+        <form class="inline-form add" @onsubmit="AddPattern">
+            <input placeholder="Add by name, e.g. kodi__* or kodi__play_pause" @bind="_newPattern" aria-label="Pattern to grant" />
+            <button type="submit" disabled="@(_newPattern.Trim().Length == 0)">Add</button>
+        </form>
+    </div>
+
+    <div class="actions">
+        <button class="primary" disabled="@(Busy || !CanSave)" @onclick="SaveAsync">Save</button>
+        <button class="danger" disabled="@(Busy || !CanSave)" @onclick="OnRevokeAll">Revoke all</button>
+        <button type="button" @onclick="OnCancel">Close</button>
+        @if (Changed)
+        {
+            <span class="badge warn">Unsaved changes</span>
+        }
+    </div>
+</div>
+
+@code {
+    private const string Everything = "*";
+    private const string WildcardSuffix = "__*";
+    private const string AdminWarning =
+        "These tools read configuration files and logs, change settings and restore whole archives of users and grants. "
+        + "Only grant them to people who administer the hub.";
+
+    /// <summary>Every server the picker can offer, in the order to show them.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<PickerGroup> Catalog { get; set; } = [];
+
+    /// <summary>True when the catalogue is only what the signed-in user can see.</summary>
+    [Parameter]
+    public bool CatalogPartial { get; set; }
+
+    /// <summary>The user's grants as stored. Read once, when the picker is created.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string> Granted { get; set; } = [];
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>False to show the picker without letting it save (the tool to save is not offered).</summary>
+    [Parameter]
+    public bool CanSave { get; set; } = true;
+
+    [Parameter]
+    public EventCallback<string[]> OnSave { get; set; }
+
+    [Parameter]
+    public EventCallback OnRevokeAll { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private bool _individual;
+    private bool _everything;
+    private string _filter = string.Empty;
+    private string _newPattern = string.Empty;
+
+    /// <summary>Servers granted whole: <c>key__*</c>.</summary>
+    private readonly HashSet<string> _whole = new(StringComparer.Ordinal);
+
+    /// <summary>Tools granted by exposed name, in servers not granted whole.</summary>
+    private readonly HashSet<string> _tools = new(StringComparer.Ordinal);
+
+    /// <summary>Patterns the catalogue does not know, carried through a save untouched.</summary>
+    private readonly List<string> _kept = [];
+
+    private string[] _initial = [];
+
+    protected override void OnInitialized()
+    {
+        var patterns = Granted.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).Distinct(StringComparer.Ordinal).ToList();
+        _everything = patterns.Contains(Everything, StringComparer.Ordinal);
+
+        var known = new HashSet<string>(StringComparer.Ordinal) { Everything };
+        foreach (var group in Catalog)
+        {
+            known.Add(group.Wildcard);
+            if (patterns.Contains(group.Wildcard, StringComparer.Ordinal))
+                _whole.Add(group.Key);
+            foreach (var tool in group.Tools)
+            {
+                known.Add(tool.Name);
+                // A server granted whole needs no names under it; but a list of names is kept as names,
+                // rather than widened to the whole server just because it happens to be all of today's.
+                if (!_whole.Contains(group.Key) && patterns.Contains(tool.Name, StringComparer.Ordinal))
+                    _tools.Add(tool.Name);
+            }
+        }
+
+        _kept.AddRange(patterns.Where(p => !known.Contains(p)));
+        _initial = Selected();
+    }
+
+    private bool Changed => !Selected().Order(StringComparer.Ordinal).SequenceEqual(_initial.Order(StringComparer.Ordinal), StringComparer.Ordinal);
+
+    /// <summary>Whether "everything" already grants this group, which then cannot be unticked on its own.
+    /// The hub__ tools are never covered: '*' does not reach them.</summary>
+    private bool Covered(PickerGroup group) => _everything && !group.IsAdmin;
+
+    private bool IsGranted(PickerGroup group, PickerTool tool) => _whole.Contains(group.Key) || _tools.Contains(tool.Name);
+
+    private string Summary(PickerGroup group)
+    {
+        if (Covered(group) || _whole.Contains(group.Key))
+            return group.Tools.Count == 0 ? "Every tool, including any it adds later" : "Every tool";
+
+        var chosen = group.Tools.Count(t => _tools.Contains(t.Name));
+        return group.Tools.Count == 0
+            ? group.Available ? "No tools" : "Not connected — its tools are unknown"
+            : chosen == 0 ? $"None of {group.Tools.Count}" : $"{chosen} of {group.Tools.Count}";
+    }
+
+    private static string StateClass(string state) => state switch
+    {
+        "Connected" or "Built in" => "good",
+        "Faulted" => "bad",
+        "Connecting" or "Proxy stopped" => "warn",
+        _ => "muted",
+    };
+
+    private void SetEverything(bool on) => _everything = on;
+
+    private void SetGroup(PickerGroup group, bool on)
+    {
+        foreach (var tool in group.Tools)
+            _tools.Remove(tool.Name);
+        if (on)
+            _whole.Add(group.Key);
+        else
+            _whole.Remove(group.Key);
+    }
+
+    private void SetTool(PickerGroup group, PickerTool tool, bool on)
+    {
+        if (on)
+        {
+            _tools.Add(tool.Name);
+            Promote(group);
+        }
+        else if (_whole.Remove(group.Key))
+        {
+            // The server was granted whole: keep the rest of it, as names.
+            foreach (var other in group.Tools.Where(t => t.Name != tool.Name))
+                _tools.Add(other.Name);
+        }
+        else
+        {
+            _tools.Remove(tool.Name);
+        }
+    }
+
+    /// <summary>Every tool of a server ticked one by one is the whole server, as on the desktop.</summary>
+    private void Promote(PickerGroup group)
+    {
+        if (group.Tools.Count > 0 && group.Tools.All(t => _tools.Contains(t.Name)))
+            SetGroup(group, true);
+    }
+
+    private bool Matches(string text) => text.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private IEnumerable<PickerTool> Matching(PickerGroup group)
+    {
+        var filter = _filter.Trim();
+        if (filter.Length == 0 || Matches(group.DisplayName) || Matches(group.Key))
+            return group.Tools;
+        return group.Tools.Where(t => Matches(t.Name));
+    }
+
+    private IEnumerable<(PickerGroup Group, PickerTool Tool)> VisibleTools() =>
+        Catalog.Where(g => !Covered(g)).SelectMany(g => Matching(g).Select(t => (g, t)));
+
+    /// <summary>Ticks or unticks what the filter shows. Ticking skips the hub__ tools, which are only ever
+    /// granted one deliberate tick at a time.</summary>
+    private void SetVisible(bool on)
+    {
+        foreach (var (group, tool) in VisibleTools().ToList())
+        {
+            if (on && group.IsAdmin)
+                continue;
+            SetTool(group, tool, on);
+        }
+    }
+
+    private void AddPattern()
+    {
+        var pattern = _newPattern.Trim();
+        _newPattern = string.Empty;
+        if (pattern.Length == 0)
+            return;
+
+        if (pattern == Everything)
+        {
+            _everything = true;
+        }
+        else if (Catalog.FirstOrDefault(g => g.Wildcard == pattern) is { } group)
+        {
+            SetGroup(group, true);
+        }
+        else if (Catalog.SelectMany(g => g.Tools.Select(t => (Group: g, Tool: t))).FirstOrDefault(x => x.Tool.Name == pattern) is { Group: not null } match)
+        {
+            SetTool(match.Group, match.Tool, true);
+        }
+        else if (!_kept.Contains(pattern, StringComparer.Ordinal))
+        {
+            _kept.Add(pattern);
+        }
+    }
+
+    /// <summary>The patterns the picker describes, ready to store.</summary>
+    private string[] Selected()
+    {
+        var patterns = new List<string>();
+        if (_everything)
+            patterns.Add(Everything);
+
+        foreach (var group in Catalog)
+        {
+            if (Covered(group))
+                continue;
+            if (_whole.Contains(group.Key))
+                patterns.Add(group.Wildcard);
+            else
+                patterns.AddRange(group.Tools.Where(t => _tools.Contains(t.Name)).Select(t => t.Name));
+        }
+
+        patterns.AddRange(_kept);
+        return patterns.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    private Task SaveAsync() => OnSave.InvokeAsync(Selected());
+
+    /// <summary>One tool in the picker.</summary>
+    /// <param name="Name">The exposed name, which is also exactly what a grant for this one tool says.</param>
+    /// <param name="ShortName">Without the server prefix, since the group already says it.</param>
+    public sealed record PickerTool(string Name, string ShortName, string? Description);
+
+    /// <summary>One server's tools: a single checkbox under Services, a heading under Individual tools.</summary>
+    public sealed record PickerGroup(string Key, string DisplayName, string? State, bool Available, IReadOnlyList<PickerTool> Tools)
+    {
+        /// <summary>The grant this group writes when ticked.</summary>
+        public string Wildcard => Key + WildcardSuffix;
+
+        /// <summary>The hub__ administration tools, which '*' does not include.</summary>
+        public bool IsAdmin => Key == HubAdmin.ProviderKey;
+    }
+
+    /// <summary>Every server the hub has, from <c>hub__diagnostics</c>.</summary>
+    public static IReadOnlyList<PickerGroup> FromDiagnostics(HubDiagnostics diagnostics) =>
+        [.. diagnostics.Groups.Select(g => new PickerGroup(
+            g.Key,
+            string.IsNullOrWhiteSpace(g.DisplayName) ? g.Key : g.DisplayName,
+            g.State,
+            g.Kind == ToolGroupKind.Hub || g.State == "Connected" || g.Tools.Length > 0,
+            [.. g.Tools.Select(t => Describe(t.ExposedName, t.Description)).OrderBy(t => t.Name, StringComparer.Ordinal)]))];
+
+    /// <summary>Only what the signed-in user is offered, grouped by server, when diagnostics is not.</summary>
+    public static IReadOnlyList<PickerGroup> FromTools(IEnumerable<ModelContextProtocol.Protocol.Tool> tools) =>
+        [.. tools.GroupBy(t => HubTools.ServerKey(t.Name), StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => new PickerGroup(g.Key, g.Key, null, true,
+                [.. g.Select(t => Describe(t.Name, t.Description)).OrderBy(t => t.Name, StringComparer.Ordinal)]))];
+
+    private static PickerTool Describe(string exposedName, string? description)
+    {
+        var at = exposedName.IndexOf("__", StringComparison.Ordinal);
+        return new PickerTool(exposedName, at > 0 ? exposedName[(at + 2)..] : exposedName, description);
+    }
+}

@@ -1,0 +1,81 @@
+.summary {
+    margin: 0 0 14px;
+    overflow-wrap: anywhere;
+}
+
+.selectable {
+    user-select: all;
+}
+
+.toolbar input {
+    flex: 1;
+    max-width: 420px;
+    min-width: 0;
+}
+
+.head {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    vertical-align: middle;
+}
+
+.head .badge {
+    margin-left: 0;
+}
+
+.head .chip {
+    margin: 0;
+}
+
+.endpoint {
+    color: var(--muted);
+    user-select: text;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+}
+
+.count {
+    margin-left: auto;
+}
+
+.error {
+    color: var(--bad);
+    margin: 8px 0 4px;
+    overflow-wrap: anywhere;
+}
+
+.tool-list {
+    list-style: none;
+    padding-left: 0;
+    margin: 8px 0 4px;
+}
+
+.tool-list li {
+    padding: 6px 0;
+    border-top: 1px solid var(--line);
+}
+
+.exposed {
+    font-weight: 700;
+    color: var(--text-strong);
+    overflow-wrap: anywhere;
+}
+
+.description {
+    color: var(--text);
+    margin-top: 2px;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+    .toolbar {
+        flex-wrap: wrap;
+    }
+
+    .toolbar input {
+        max-width: none;
+    }
+}

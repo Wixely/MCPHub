@@ -51,3 +51,6 @@ downloads/
 /samples/HeadlessRouter/router.json
 /samples/HeadlessRouter/users.json
 /samples/HeadlessRouter/secrets/
+
+# The compose file's admin-key secret, if you keep it beside the compose file.
+/src/MCPHub.Server/mcphub_admin_key.txt

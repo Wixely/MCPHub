@@ -147,7 +147,8 @@ public sealed partial class ManagedServiceViewModel : ViewModelBase
                 f,
                 ConfigFileResolver.DescribeFileName(f, catalog.Name),
                 isPrimary: string.Equals(f, catalog.ConfigFileName, StringComparison.OrdinalIgnoreCase),
-                OpenConfigFile))
+                OpenConfigFile,
+                () => DescribeConfigLocation(f)))
             .ToList();
     }
 
@@ -271,30 +272,57 @@ public sealed partial class ManagedServiceViewModel : ViewModelBase
     private void EditConfig() => OpenConfigFile(_model.Catalog.ConfigFileName);
 
     /// <summary>
-    /// Opens one of this service's config files, creating it from its shipped <c>.example</c>
-    /// template if this is the first time it has been asked for.
+    /// Why the last attempt to open a config file opened nothing — a missing file with no template, or a
+    /// main configuration that cannot be read. Cleared by the next successful open.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasConfigProblem))]
+    private string? _configProblem;
+
+    public bool HasConfigProblem => !string.IsNullOrEmpty(ConfigProblem);
+
+    /// <summary>
+    /// Opens one of this service's config files. The main configuration is read again on every click,
+    /// so an entry follows the file the service is configured to use right now; a file that does not
+    /// exist yet is created from its shipped <c>.example</c> template, at that location.
     /// </summary>
     private void OpenConfigFile(string fileName)
     {
-        var resolution = ConfigFileResolver.Resolve(_model.InstallFolder, fileName);
+        var location = ServiceConfigLocator.Locate(_model.Catalog, _model.InstallFolder, fileName);
+        var resolution = location is null
+            ? ConfigFileResolver.Resolve(_model.InstallFolder, fileName)
+            : ConfigFileResolver.Resolve(location, _model.InstallFolder);
         if (!resolution.Exists || resolution.Path is null)
         {
-            Debug.WriteLine($"No config file or template for '{fileName}' in '{_model.InstallFolder}'.");
+            ConfigProblem = resolution.Problem ?? $"There is no {fileName} in {_model.InstallFolder}, and no template to create it from.";
             return;
         }
 
         try
         {
             Process.Start(new ProcessStartInfo(resolution.Path) { UseShellExecute = true });
+            ConfigProblem = null;
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"Failed to open config '{resolution.Path}': {ex.Message}");
+            ConfigProblem = $"Could not open {resolution.Path}: {ex.Message}";
         }
 
         // A promoted template is a new file on disk, so the primary-config check may have flipped.
         if (resolution.Outcome == ConfigFileOutcome.CreatedFromExample)
             OnPropertyChanged(nameof(CanEditConfig));
+    }
+
+    /// <summary>Menu tooltip: the file an entry opens right now, and why.</summary>
+    private string DescribeConfigLocation(string fileName)
+    {
+        var location = ServiceConfigLocator.Locate(_model.Catalog, _model.InstallFolder, fileName);
+        return location switch
+        {
+            null => fileName,
+            { Problem: { } problem } => problem,
+            _ => $"{location.Path}{Environment.NewLine}({location.Source})",
+        };
     }
 
     /// <summary>Switches to the Logs page focused on this service.</summary>

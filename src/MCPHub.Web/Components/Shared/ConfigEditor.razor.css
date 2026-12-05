@@ -1,0 +1,47 @@
+.config-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 4px 0 8px;
+    min-width: 0;
+}
+
+.config-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.config-title { min-width: 0; }
+.config-path { overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+
+.config-text {
+    min-height: 420px;
+    height: 60vh;
+    resize: vertical;
+    tab-size: 2;
+    font-size: 13px;
+    line-height: 1.45;
+    white-space: pre;
+    overflow: auto;
+    background: var(--bg);
+    color: var(--text);
+}
+
+.config-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.config-foot > span { max-width: 560px; }
+
+.config-callout-actions { margin-top: 8px; }
+
+@media (max-width: 720px) {
+    .config-text { min-height: 300px; height: 55vh; }
+}

@@ -1,0 +1,549 @@
+@page "/proxy"
+@inherits HubPage
+@inject IJSRuntime JS
+
+<PageTitle>Proxy · MCPHub Console</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Proxy</h1>
+        <p class="muted">The one MCP endpoint your clients connect to. It gathers the tools of every connected server under that server's prefix.</p>
+    </div>
+    <button @onclick="ReloadAsync" disabled="@Busy">Refresh</button>
+</header>
+
+<HubProblem Error="Error" />
+
+@if (_message is not null)
+{
+    <div class="callout good">@_message</div>
+}
+
+@if (Client is not null && !Offers(HubTools.Proxy))
+{
+    <Unavailable What="The proxy page" Switch="MCPHUB_ADMINISTRATION_ENABLED" Grant="hub__*" />
+}
+else if (_status is not null)
+{
+    <section class="card wide endpoint">
+        <div class="split">
+            <div class="label">Endpoint</div>
+            <span class="badge @(_status.Running ? "good" : "bad")">@(_status.Running ? "Running" : "Stopped")</span>
+        </div>
+        <div class="url-row">
+            <code class="url">@_status.EndpointUrl</code>
+            <button @onclick="() => CopyAsync(_status.EndpointUrl, CopiedUrl)">@(_copied == CopiedUrl ? "Copied" : "Copy URL")</button>
+        </div>
+        <div class="facts">
+            <span>Bound to <code>@_status.BindAddress</code>, port <code>@_status.Port</code></span>
+            <span>Aggregated tools: <strong>@_status.ToolCount</strong></span>
+        </div>
+        <div class="muted small">
+            @if (_status.ListenerPin is { } pin)
+            {
+                <text>Set by the deployment: <code>@pin.Value</code> (@pin.Source).</text>
+            }
+            else
+            {
+                <text>Change the port in MCPHub's settings on the desktop, then restart.</text>
+            }
+            This console reaches the hub through the proxy, so it cannot stop or move it.
+        </div>
+    </section>
+
+    <h2>Client configuration</h2>
+    <p class="muted">Add this to an MCP client's configuration to give it every tool above.</p>
+    <div class="snippet">
+        <pre><code>@ClientConfig(withKey: false)</code></pre>
+        <button @onclick="() => CopyAsync(ClientConfig(withKey: false), CopiedConfig)">@(_copied == CopiedConfig ? "Copied" : "Copy")</button>
+    </div>
+    <p class="muted small">A hub that requires keys also needs <code>"headers": {"Authorization": "Bearer &lt;key&gt;"}</code>, with the key of a hub user:</p>
+    <div class="snippet">
+        <pre><code>@ClientConfig(withKey: true)</code></pre>
+        <button @onclick="() => CopyAsync(ClientConfig(withKey: true), CopiedKeyConfig)">@(_copied == CopiedKeyConfig ? "Copied" : "Copy")</button>
+    </div>
+
+    <h2>Connected servers</h2>
+    <div class="toolbar">
+        <span class="muted">Refreshing reconnects a server and lists its tools again.</span>
+        <button disabled="@(Busy || !Offers(HubTools.RefreshUpstream) || _status.Upstreams.Length == 0)" @onclick="RefreshAllAsync">Refresh all</button>
+    </div>
+    @if (_status.Upstreams.Length == 0)
+    {
+        <p class="muted">No servers are connected to the proxy. Start a service on <a href="services">Services</a>, or add one of your own below.</p>
+    }
+    else
+    {
+        <div class="scroll">
+            <table class="grid">
+                <thead><tr><th>Server</th><th>Endpoint</th><th>State</th><th>Tools</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var upstream in _status.Upstreams)
+                    {
+                        <tr>
+                            <td>
+                                <strong>@upstream.DisplayName</strong>
+                                @if (upstream.UserAdded) { <span class="chip small">user-added</span> }
+                                <div class="muted small"><code>@upstream.Key</code></div>
+                            </td>
+                            <td><code class="small mono-wrap">@upstream.Endpoint</code></td>
+                            <td>
+                                <span class="badge @StateClass(upstream.State)">@upstream.State</span>
+                                @if (!string.IsNullOrWhiteSpace(upstream.LastError))
+                                {
+                                    <div class="error small">@upstream.LastError</div>
+                                }
+                            </td>
+                            <td>@upstream.ToolCount</td>
+                            <td class="row-actions">
+                                <button disabled="@(Busy || !Offers(HubTools.RefreshUpstream) || upstream.State == UpstreamState.Connecting)"
+                                        @onclick="() => RefreshOneAsync(upstream)">Refresh</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <h2>Your own servers</h2>
+    <p class="muted">MCP servers MCPHub does not install, reached over HTTP or started as a local process, and aggregated like the rest.
+        Tokens are kept in the hub's secret store, never in <code>settings.json</code>, and are never shown again once saved.</p>
+
+    @if (Offers(HubTools.SaveUserServer) && !_formOpen)
+    {
+        <div class="actions add">
+            <button class="primary" disabled="@Busy" @onclick="OpenAdd">Add a server</button>
+        </div>
+    }
+
+    @if (_formOpen)
+    {
+        <form class="card wide editor server-form" @onsubmit="SaveAsync">
+            <div class="label">@(_editId is null ? "Add a server" : "Edit " + _editName)</div>
+
+            <label class="field">
+                <span>Name</span>
+                <input @bind="_name" maxlength="100" placeholder="Optional: the host or command name is used otherwise" />
+            </label>
+
+            <div class="field">
+                <span>Transport</span>
+                <div class="checks">
+                    <label><input type="radio" name="transport" checked="@(_kind == McpTransportKind.Http)" @onchange="() => SetKind(McpTransportKind.Http)" /> HTTP endpoint</label>
+                    <label><input type="radio" name="transport" checked="@(_kind == McpTransportKind.Stdio)" @onchange="() => SetKind(McpTransportKind.Stdio)" /> Local process (stdio)</label>
+                </div>
+            </div>
+
+            @if (_kind == McpTransportKind.Http)
+            {
+                <label class="field">
+                    <span>Endpoint</span>
+                    <input @bind="_endpoint" placeholder="http://localhost:1234/mcp" />
+                </label>
+            }
+            else
+            {
+                <label class="field">
+                    <span>Command</span>
+                    <input @bind="_command" placeholder="e.g. npx or C:\tools\server.exe" />
+                </label>
+                <label class="field">
+                    <span>Arguments</span>
+                    <input @bind="_arguments" placeholder="Separated by spaces; quote an argument that contains one" />
+                </label>
+            }
+
+            <label class="field">
+                <span>Token</span>
+                <select @bind="_auth">
+                    <option value="@McpAuthKind.None">None</option>
+                    @if (_kind == McpTransportKind.Http)
+                    {
+                        <option value="@McpAuthKind.BearerToken">Authorization: Bearer header</option>
+                        <option value="@McpAuthKind.HeaderToken">A header of its own</option>
+                    }
+                    else
+                    {
+                        <option value="@McpAuthKind.EnvironmentToken">An environment variable</option>
+                    }
+                </select>
+            </label>
+
+            @if (_auth == McpAuthKind.HeaderToken)
+            {
+                <label class="field">
+                    <span>Header</span>
+                    <input @bind="_authName" placeholder="X-API-Key" />
+                </label>
+            }
+            else if (_auth == McpAuthKind.EnvironmentToken)
+            {
+                <label class="field">
+                    <span>Variable</span>
+                    <input @bind="_authName" placeholder="MCP_AUTH_TOKEN" />
+                </label>
+            }
+
+            @if (_auth != McpAuthKind.None)
+            {
+                <label class="field">
+                    <span>Token value</span>
+                    <input type="password" autocomplete="new-password" @bind="_token"
+                           placeholder="@(_editId is not null && _editHasToken ? "Leave blank to keep the stored token" : "The token to send")" />
+                </label>
+            }
+
+            <div class="actions">
+                <button type="submit" class="primary" disabled="@(Busy || !CanSave)">@(_editId is null ? "Add server" : "Save")</button>
+                <button type="button" @onclick="CloseForm">Cancel</button>
+            </div>
+        </form>
+    }
+
+    @if (_status.UserServers.Length == 0)
+    {
+        <p class="muted">You have not added any servers.</p>
+    }
+    else
+    {
+        <div class="scroll">
+            <table class="grid">
+                <thead><tr><th>Name</th><th>Target</th><th>Token</th><th>State</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var server in _status.UserServers)
+                    {
+                        <tr class="@(server.Enabled ? null : "dim")">
+                            <td>
+                                <strong>@server.DisplayName</strong>
+                                <div class="muted small"><code>@server.Key</code></div>
+                            </td>
+                            <td><code class="small mono-wrap">@Target(server)</code></td>
+                            <td>
+                                <span class="@(server.Auth != McpAuthKind.None && !server.HasToken ? "warn-text" : null)">@AuthSummary(server)</span>
+                                @if (_tokenFor == server.Id)
+                                {
+                                    <form class="inline-form token-form" @onsubmit="() => SetTokenAsync(server)">
+                                        <input type="password" autocomplete="new-password" @bind="_tokenValue" placeholder="New token" />
+                                        <button type="submit" class="primary" disabled="@(Busy || string.IsNullOrEmpty(_tokenValue))">Save</button>
+                                        <button type="button" @onclick="() => { _tokenFor = null; _tokenValue = string.Empty; }">Cancel</button>
+                                    </form>
+                                }
+                            </td>
+                            <td><span class="badge @(server.Enabled ? "good" : "muted")">@(server.Enabled ? "Enabled" : "Disabled")</span></td>
+                            <td class="row-actions">
+                                @if (Offers(HubTools.SaveUserServer))
+                                {
+                                    <button disabled="@Busy" @onclick="() => OpenEdit(server)">Edit</button>
+                                    @if (server.Auth != McpAuthKind.None)
+                                    {
+                                        <button disabled="@Busy" @onclick="() => { _tokenFor = server.Id; _tokenValue = string.Empty; }">@(server.HasToken ? "Replace token" : "Set token")</button>
+                                        @if (server.HasToken)
+                                        {
+                                            <button disabled="@Busy"
+                                                    @onclick="@(() => Ask($"Clear the stored token for {server.DisplayName}? It will connect without one until you set a new token.", "Clear token", true, () => ClearTokenAsync(server)))">Clear token</button>
+                                        }
+                                    }
+                                    <button disabled="@Busy" @onclick="() => SetEnabledAsync(server, !server.Enabled)">@(server.Enabled ? "Disable" : "Enable")</button>
+                                }
+                                @if (Offers(HubTools.RemoveUserServer))
+                                {
+                                    <button class="danger" disabled="@Busy"
+                                            @onclick="@(() => Ask($"Remove {server.DisplayName} from the proxy? Its tools disappear from every client and its stored token is deleted.", "Remove", true, () => RemoveAsync(server)))">Remove</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+<ToolChanges Changes="_changes" OnClose="CloseChanges" />
+<Confirm Question="@_question" ConfirmLabel="@_confirmLabel" Danger="_danger" OnConfirm="ConfirmAsync" OnCancel="() => _question = null" />
+
+@code {
+    private const string CopiedUrl = "url";
+    private const string CopiedConfig = "config";
+    private const string CopiedKeyConfig = "key-config";
+
+    private HubProxyStatus? _status;
+    private string? _message;
+    private string? _copied;
+    private HubToolChanges? _changes;
+
+    // The add / edit form.
+    private bool _formOpen;
+    private string? _editId;
+    private string _editName = string.Empty;
+    private bool _editHasToken;
+    private string _name = string.Empty;
+    private McpTransportKind _kind = McpTransportKind.Http;
+    private string _endpoint = string.Empty;
+    private string _command = string.Empty;
+    private string _arguments = string.Empty;
+    private McpAuthKind _auth = McpAuthKind.None;
+    private string _authName = string.Empty;
+    private string _token = string.Empty;
+
+    // Set / replace one server's token in place.
+    private string? _tokenFor;
+    private string _tokenValue = string.Empty;
+
+    private string? _question;
+    private string _confirmLabel = "Confirm";
+    private bool _danger;
+    private Func<Task>? _pending;
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        _status = client.Has(HubTools.Proxy) ? await client.CallAsync<HubProxyStatus>(HubTools.Proxy) : null;
+    }
+
+    private string ClientConfig(bool withKey)
+    {
+        var url = System.Text.Json.JsonSerializer.Serialize(_status?.EndpointUrl ?? string.Empty);
+        return withKey
+            ? "{\n  \"mcpServers\": {\n    \"mcphub\": {\n      \"url\": " + url + ",\n      \"headers\": {\n        \"Authorization\": \"Bearer <key>\"\n      }\n    }\n  }\n}"
+            : "{\n  \"mcpServers\": {\n    \"mcphub\": {\n      \"url\": " + url + "\n    }\n  }\n}";
+    }
+
+    private async Task CopyAsync(string text, string which)
+    {
+        _copied = await JS.InvokeAsync<bool>("mcphubConsole.copy", text) ? which : null;
+    }
+
+    private static string StateClass(UpstreamState state) => state switch
+    {
+        UpstreamState.Connected => "good",
+        UpstreamState.Connecting => "warn",
+        UpstreamState.Faulted => "bad",
+        _ => "muted",
+    };
+
+    private static string Target(HubUserServer server) => server.Kind == McpTransportKind.Stdio
+        ? "stdio: " + string.Join(' ', new[] { server.Command ?? string.Empty }.Concat(server.Arguments.Select(Quote))).Trim()
+        : server.Endpoint ?? string.Empty;
+
+    private static string AuthSummary(HubUserServer server) => server.Auth switch
+    {
+        McpAuthKind.None => "No token",
+        _ when !server.HasToken => "Token missing",
+        McpAuthKind.BearerToken => "Authorization: Bearer ••••",
+        McpAuthKind.HeaderToken => $"{(string.IsNullOrWhiteSpace(server.AuthHeaderName) ? "X-API-Key" : server.AuthHeaderName)}: ••••",
+        McpAuthKind.EnvironmentToken => $"env {(string.IsNullOrWhiteSpace(server.AuthEnvironmentVariable) ? "MCP_AUTH_TOKEN" : server.AuthEnvironmentVariable)} ••••",
+        _ => server.Auth.ToString(),
+    };
+
+    // ---- refresh -------------------------------------------------------------------------------
+
+    private Task RefreshAllAsync() => RunAsync(async client =>
+    {
+        _message = (await client.CallAsync<HubRefreshResult>(HubTools.RefreshUpstream, new { })).Message;
+        await LoadAsync(client);
+    });
+
+    private Task RefreshOneAsync(HubUpstream upstream) => RunAsync(async client =>
+    {
+        _message = null;
+        var result = await client.CallAsync<HubRefreshResult>(HubTools.RefreshUpstream, new { key = upstream.Key });
+        if (result.Changes is not null)
+            _changes = result.Changes;
+        else
+            _message = result.Message;
+        await LoadAsync(client);
+    });
+
+    private void CloseChanges() => _changes = null;
+
+    // ---- the add / edit form -------------------------------------------------------------------
+
+    private bool CanSave => _kind == McpTransportKind.Http
+        ? !string.IsNullOrWhiteSpace(_endpoint)
+        : !string.IsNullOrWhiteSpace(_command);
+
+    private void OpenAdd()
+    {
+        _editId = null;
+        _editName = string.Empty;
+        _editHasToken = false;
+        _name = string.Empty;
+        _kind = McpTransportKind.Http;
+        _endpoint = string.Empty;
+        _command = string.Empty;
+        _arguments = string.Empty;
+        _auth = McpAuthKind.None;
+        _authName = string.Empty;
+        _token = string.Empty;
+        _formOpen = true;
+    }
+
+    private void OpenEdit(HubUserServer server)
+    {
+        _editId = server.Id;
+        _editName = server.DisplayName;
+        _editHasToken = server.HasToken;
+        _name = server.DisplayName;
+        _kind = server.Kind;
+        _endpoint = server.Endpoint ?? string.Empty;
+        _command = server.Command ?? string.Empty;
+        _arguments = string.Join(' ', server.Arguments.Select(Quote));
+        _auth = server.Auth;
+        _authName = server.Auth switch
+        {
+            McpAuthKind.HeaderToken => server.AuthHeaderName ?? string.Empty,
+            McpAuthKind.EnvironmentToken => server.AuthEnvironmentVariable ?? string.Empty,
+            _ => string.Empty,
+        };
+        _token = string.Empty;
+        _formOpen = true;
+    }
+
+    private void CloseForm()
+    {
+        _formOpen = false;
+        _token = string.Empty;
+    }
+
+    private void SetKind(McpTransportKind kind)
+    {
+        _kind = kind;
+        // Only some token kinds suit each transport; keep the choice only when it still fits.
+        var fits = kind == McpTransportKind.Http
+            ? _auth is McpAuthKind.None or McpAuthKind.BearerToken or McpAuthKind.HeaderToken
+            : _auth is McpAuthKind.None or McpAuthKind.EnvironmentToken;
+        if (!fits)
+        {
+            _auth = McpAuthKind.None;
+            _authName = string.Empty;
+        }
+    }
+
+    private Task SaveAsync() => RunAsync(async client =>
+    {
+        var http = _kind == McpTransportKind.Http;
+        var saved = await client.CallAsync<HubUserServer>(HubTools.SaveUserServer, new
+        {
+            id = _editId,
+            name = _name.Trim(),
+            kind = http ? "http" : "stdio",
+            endpoint = http ? _endpoint.Trim() : null,
+            command = http ? null : _command.Trim(),
+            arguments = http ? null : SplitArguments(_arguments),
+            auth = _auth switch
+            {
+                McpAuthKind.BearerToken => "bearer",
+                McpAuthKind.HeaderToken => "header",
+                McpAuthKind.EnvironmentToken => "environment",
+                _ => "none",
+            },
+            auth_name = _auth is McpAuthKind.HeaderToken or McpAuthKind.EnvironmentToken ? _authName.Trim() : string.Empty,
+            token = _auth != McpAuthKind.None && _token.Length > 0 ? _token : null,
+        });
+        _message = (_editId is null ? "Added " : "Saved ") + saved.DisplayName + "."
+                   + (saved.Auth != McpAuthKind.None && !saved.HasToken ? " It has no token yet: set one before it can connect." : "");
+        _formOpen = false;
+        _token = string.Empty;
+        await LoadAsync(client);
+    });
+
+    private Task SetTokenAsync(HubUserServer server) => RunAsync(async client =>
+    {
+        await client.CallAsync<HubUserServer>(HubTools.SaveUserServer, new { id = server.Id, token = _tokenValue });
+        _message = $"Saved a new token for {server.DisplayName}.";
+        _tokenFor = null;
+        _tokenValue = string.Empty;
+        await LoadAsync(client);
+    });
+
+    private Task ClearTokenAsync(HubUserServer server) => RunAsync(async client =>
+    {
+        await client.CallAsync<HubUserServer>(HubTools.SaveUserServer, new { id = server.Id, clear_token = true });
+        _message = $"Cleared the token for {server.DisplayName}.";
+        await LoadAsync(client);
+    });
+
+    private Task SetEnabledAsync(HubUserServer server, bool enabled) => RunAsync(async client =>
+    {
+        await client.CallAsync<HubUserServer>(HubTools.SaveUserServer, new { id = server.Id, enabled });
+        _message = enabled
+            ? $"{server.DisplayName} is enabled and joins the proxy."
+            : $"{server.DisplayName} is disabled; its tools are no longer offered.";
+        await LoadAsync(client);
+    });
+
+    private Task RemoveAsync(HubUserServer server) => RunAsync(async client =>
+    {
+        _message = (await client.CallAsync<HubAdminChange>(HubTools.RemoveUserServer, new { id = server.Id })).Message;
+        if (_editId == server.Id)
+            _formOpen = false;
+        await LoadAsync(client);
+    });
+
+    // ---- confirmation --------------------------------------------------------------------------
+
+    private void Ask(string question, string label, bool danger, Func<Task> action)
+    {
+        _question = question;
+        _confirmLabel = label;
+        _danger = danger;
+        _pending = action;
+    }
+
+    private async Task ConfirmAsync()
+    {
+        var action = _pending;
+        _question = null;
+        _pending = null;
+        if (action is not null)
+            await action();
+    }
+
+    // ---- arguments -----------------------------------------------------------------------------
+
+    private static string Quote(string argument) =>
+        argument.Length == 0 || argument.Any(c => char.IsWhiteSpace(c) || c == '"')
+            ? "\"" + argument.Replace("\"", "\\\"") + "\""
+            : argument;
+
+    /// <summary>Splits a command line on spaces, keeping "quoted text" together; \" is a literal quote.</summary>
+    private static string[] SplitArguments(string line)
+    {
+        var result = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var inQuotes = false;
+        var started = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (c == '\\' && i + 1 < line.Length && line[i + 1] == '"')
+            {
+                current.Append('"');
+                started = true;
+                i++;
+            }
+            else if (c == '"')
+            {
+                inQuotes = !inQuotes;
+                started = true;
+            }
+            else if (char.IsWhiteSpace(c) && !inQuotes)
+            {
+                if (started)
+                    result.Add(current.ToString());
+                current.Clear();
+                started = false;
+            }
+            else
+            {
+                current.Append(c);
+                started = true;
+            }
+        }
+
+        if (started)
+            result.Add(current.ToString());
+        return [.. result];
+    }
+}

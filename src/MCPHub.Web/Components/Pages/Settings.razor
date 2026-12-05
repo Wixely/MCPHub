@@ -1,0 +1,612 @@
+@page "/settings"
+@inherits HubPage
+@inject IJSRuntime JS
+
+<PageTitle>Settings · MCPHub Console</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Settings</h1>
+        <p class="muted">How this hub downloads servers, which features it offers, and archives of its settings to back up or move.</p>
+    </div>
+    <button @onclick="ReloadAsync" disabled="@Busy">Refresh</button>
+</header>
+
+<HubProblem Error="Error" />
+
+@if (Client is not null && !Offers(HubTools.Settings))
+{
+    <Unavailable What="Changing the hub's settings" Switch="MCPHUB_ADMINISTRATION_ENABLED" Grant="hub__*" />
+}
+else if (_view is not null)
+{
+    @if (_view.Pins.Length > 0)
+    {
+        <section class="card wide">
+            <div class="label">Set by the deployment</div>
+            <p class="muted">
+                These come from the container's environment. They are written over the stored settings every time the hub starts,
+                and put back after a restore, so changing them here would not last. Change them in <code>compose.yaml</code>
+                or the container's environment, then recreate the container.
+            </p>
+            <table class="grid">
+                <thead><tr><th>Setting</th><th>Value</th><th>Source</th></tr></thead>
+                <tbody>
+                    @foreach (var pin in _view.Pins)
+                    {
+                        <tr>
+                            <td><strong>@PinName(pin.Setting)</strong></td>
+                            <td><code>@pin.Value</code></td>
+                            <td><code class="muted">@pin.Source</code></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+    }
+    else if (_view.Head == "desktop")
+    {
+        <div class="callout">
+            This hub runs in the MCPHub desktop app. The proxy's address, the theme and the other desktop-only choices are on the desktop's Settings page.
+        </div>
+    }
+
+    <h2>General</h2>
+    <section class="card wide">
+        <form class="settings-form" @onsubmit="SaveGeneralAsync">
+            <label class="field">
+                <span class="field-name">Servers folder</span>
+                <input @bind="_folder" placeholder="@_view.EffectiveServersFolder" disabled="@(!CanSet)" />
+                <span class="muted small">
+                    Where servers are installed. Leave it empty for the default; it is in use now at <code>@_view.EffectiveServersFolder</code>.
+                    A change takes effect after a restart.
+                </span>
+            </label>
+
+            <fieldset class="field" disabled="@(!CanSet)">
+                <legend class="field-name">Downloads</legend>
+                <label class="option">
+                    <input type="radio" name="flavor" checked="@(_flavor == PublishFlavor.SelfContained)"
+                           @onchange="() => _flavor = PublishFlavor.SelfContained" />
+                    <span><strong>Self-contained</strong> <span class="muted">— each server brings its own .NET runtime. Larger, needs nothing else installed.</span></span>
+                </label>
+                <label class="option">
+                    <input type="radio" name="flavor" checked="@(_flavor == PublishFlavor.FrameworkDependent)"
+                           @onchange="() => _flavor = PublishFlavor.FrameworkDependent" />
+                    <span><strong>Framework-dependent</strong> <span class="muted">— smaller, but needs a matching .NET runtime on this machine or image.</span></span>
+                </label>
+            </fieldset>
+
+            <label class="option">
+                <input type="checkbox" @bind="_autoCheck" disabled="@(!CanSet)" />
+                <span>Look for a newer MCPHub automatically</span>
+            </label>
+
+            <div class="field">
+                <span class="field-name">GitHub token</span>
+                <div class="inline-form">
+                    <input type="password" autocomplete="off" @bind="_token" disabled="@(!CanSet)"
+                           placeholder="@(_view.GithubTokenStored ? "Type a new token to replace the stored one" : "Optional")" />
+                    @if (_view.GithubTokenStored)
+                    {
+                        <button type="button" class="danger" disabled="@(Busy || !CanSet)" @onclick="ClearTokenAsync">Clear</button>
+                    }
+                </div>
+                <span class="muted small">
+                    @if (_view.GithubTokenStored)
+                    {
+                        <span><strong>A token is stored.</strong> </span>
+                    }
+                    A token raises GitHub's rate limit for release checks and downloads. It is kept in the hub's secret store and never shown again.
+                    <code>MCPHUB_GITHUB_PAT</code> in the hub's environment works too.
+                </span>
+            </div>
+
+            <div class="actions">
+                <button type="submit" class="primary" disabled="@(Busy || !CanSet)">Save</button>
+            </div>
+            @if (_generalMessage is not null)
+            {
+                <div class="callout good">@_generalMessage</div>
+            }
+        </form>
+    </section>
+
+    <h2>Features</h2>
+    <p class="muted">Each switch is saved as soon as you change it. A switch the environment sets cannot be changed here.</p>
+    @if (_switchMessage is not null)
+    {
+        <div class="callout good">@_switchMessage</div>
+    }
+    <section class="card wide switches">
+        @foreach (var (title, names) in SwitchGroups())
+        {
+            <div class="switch-group">
+                <div class="label">@title</div>
+                @foreach (var sw in names)
+                {
+                    var sub = sw.Name.StartsWith("agent_management_", StringComparison.Ordinal);
+                    var parentOff = sub && !SwitchValue("agent_management");
+                    <div class="switch @(sub ? "sub" : null) @(parentOff ? "dim" : null)" @key="(sw.Name, _epoch)">
+                        <label class="option">
+                            <input type="checkbox" checked="@sw.Value"
+                                   disabled="@(Busy || !CanSet || sw.PinnedBy is not null || parentOff)"
+                                   @onchange="e => SwitchChangedAsync(sw, e.Value is true)" />
+                            <span>
+                                <strong>@sw.Label</strong>
+                                <span class="muted small block">@sw.Description</span>
+                                @if (sw.PinnedBy is { } pinnedBy)
+                                {
+                                    <span class="small block"><span class="badge muted">Set by @pinnedBy</span>
+                                        @if (sw.Stored != sw.Value)
+                                        {
+                                            <span class="muted"> settings.json says @(sw.Stored ? "on" : "off"); that applies if the variable is removed.</span>
+                                        }
+                                    </span>
+                                }
+                            </span>
+                        </label>
+                    </div>
+                }
+            </div>
+        }
+    </section>
+}
+
+@if (Client is not null && Offers(HubTools.BackupCategories) && _categories is not null)
+{
+    <h2>Back up and restore</h2>
+    <p class="muted">
+        A settings archive is a zip in the same format the desktop's Settings page writes, so it moves settings between the
+        desktop app and a container in either direction. <em>Appearance</em> only matters to the desktop app.
+    </p>
+
+    @if (_backupMessage is not null)
+    {
+        <div class="callout @(_backupProblem ? "warn" : "good")">@_backupMessage</div>
+    }
+    @if (_imported is not null)
+    {
+        <div class="callout good">
+            <div><strong>Restored:</strong> @string.Join(", ", _imported.Applied.Select(CategoryLabel))</div>
+            @if (_imported.Notes.Length > 0)
+            {
+                <ul class="notes">
+                    @foreach (var note in _imported.Notes)
+                    {
+                        <li>@note</li>
+                    }
+                </ul>
+            }
+            @if (_imported.RequiresRestartFor.Length > 0)
+            {
+                <div class="remedy">Needs a restart: @string.Join("; ", _imported.RequiresRestartFor).</div>
+            }
+            @if (_imported.KeptFromDeployment.Length > 0)
+            {
+                <div class="remedy">Kept from the deployment: @string.Join("; ", _imported.KeptFromDeployment).</div>
+            }
+        </div>
+    }
+
+    <section class="card wide">
+        @if (_manifest is not null)
+        {
+            <div class="callout">
+                <div>
+                    <strong>@_archiveName</strong> holds @_manifest.Categories.Length @(_manifest.Categories.Length == 1 ? "category" : "categories"),
+                    written @_manifest.CreatedUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm") UTC by MCPHub @_manifest.AppVersion.
+                </div>
+                @if (_manifest.Encrypted)
+                {
+                    <div class="remedy">It is encrypted: enter its password below before restoring.</div>
+                }
+                <div class="remedy">Only what it holds can be ticked. Untick anything you want to keep as it is.</div>
+            </div>
+        }
+
+        <div class="label">Categories</div>
+        <div class="categories">
+            @foreach (var category in _categories.Categories)
+            {
+                var available = _manifest is null || _manifest.Categories.Contains(category.Category);
+                <label class="option @(available ? null : "dim")">
+                    <input type="checkbox" checked="@(available && _selected.Contains(category.Category))" disabled="@(!available || Busy)"
+                           @onchange="e => Toggle(category.Category, e.Value is true)" />
+                    <span>
+                        <strong>@category.Label</strong>
+                        @if (category.NeedsPassword)
+                        {
+                            <span class="badge warn">needs a password</span>
+                        }
+                        <span class="muted small block">@category.Description</span>
+                    </span>
+                </label>
+            }
+        </div>
+
+        <div class="field password">
+            <span class="field-name">Password</span>
+            <div class="inline-form">
+                <input type="password" autocomplete="new-password" @bind="_password" @bind:event="oninput"
+                       placeholder="@(_manifest is null ? (SecretsTicked ? "Required for tokens and keys" : "Optional") : (_manifest.Encrypted ? "The archive's password" : "Not needed for this archive"))" />
+                @if (_manifest is null)
+                {
+                    <input type="password" autocomplete="new-password" @bind="_confirm" @bind:event="oninput" placeholder="Repeat the password" />
+                }
+            </div>
+            <span class="muted small">
+                With a password, the archive is encrypted with AES-256 and can only be opened with that password: there is no way to recover it.
+                Tokens and keys are only ever exported encrypted.
+            </span>
+            @if (_manifest is null && ExportProblem is { } problem)
+            {
+                <span class="small warn-text">@problem</span>
+            }
+        </div>
+
+        @if (_manifest is null)
+        {
+            <div class="split">
+                <div class="actions">
+                    <button class="primary" disabled="@(Busy || ExportProblem is not null || !Offers(HubTools.BackupExport))" @onclick="ExportAsync">Export</button>
+                </div>
+                @if (Offers(HubTools.BackupInspect) && Offers(HubTools.BackupImport))
+                {
+                    <label class="file-pick">
+                        <span>Restore from an archive:</span>
+                        <InputFile @key="_fileEpoch" accept=".zip,application/zip" OnChange="ArchiveChosenAsync" disabled="@Busy" />
+                    </label>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="actions">
+                <button class="primary" disabled="@(Busy || !CanRestore)" @onclick="AskRestore">Restore…</button>
+                <button disabled="@Busy" @onclick="CloseArchive">Choose another file</button>
+            </div>
+            @if (_manifest.Encrypted && string.IsNullOrEmpty(_password))
+            {
+                <span class="small warn-text">Enter the archive's password to restore it.</span>
+            }
+        }
+    </section>
+}
+
+<Confirm Question="@_question" ConfirmLabel="@_confirmLabel" Danger="_danger" OnConfirm="ConfirmAsync" OnCancel="CancelConfirm" />
+
+@code {
+    private const long MaxArchiveBytes = 32 * 1024 * 1024;
+
+    private HubSettingsView? _view;
+    private HubBackupCategories? _categories;
+
+    // General — edited locally, sent on Save.
+    private string _folder = string.Empty;
+    private PublishFlavor _flavor;
+    private bool _autoCheck;
+    private string _token = string.Empty;
+    private string? _generalMessage;
+
+    private string? _switchMessage;
+
+    // Bumped to re-create checkboxes whose change was cancelled or refused, so they show the real value again.
+    private int _epoch;
+
+    // Backup.
+    private readonly HashSet<SettingsCategory> _selected = [];
+    private string _password = string.Empty;
+    private string _confirm = string.Empty;
+    private string? _backupMessage;
+    private bool _backupProblem;
+    private HubBackupImport? _imported;
+
+    // The chosen archive, held only for this page's lifetime and dropped after a successful restore.
+    private string? _archiveBase64;
+    private string? _archiveName;
+    private SettingsArchiveManifest? _manifest;
+    private int _fileEpoch;
+
+    private string? _question;
+    private string _confirmLabel = "Confirm";
+    private bool _danger;
+    private Func<Task>? _pending;
+    private Action? _cancelled;
+
+    private bool CanSet => Offers(HubTools.SetSettings);
+
+    private bool SecretsTicked => _selected.Contains(SettingsCategory.Secrets);
+
+    private bool CanRestore =>
+        _manifest is not null
+        && _selected.Any(_manifest.Categories.Contains)
+        && (!_manifest.Encrypted || !string.IsNullOrEmpty(_password));
+
+    private string? ExportProblem =>
+        _selected.Count == 0 ? "Tick at least one category to export."
+        : SecretsTicked && string.IsNullOrEmpty(_password) ? "Tokens and keys need a password."
+        : _password != _confirm ? "The two passwords differ."
+        : null;
+
+    protected override async Task LoadAsync(HubClient client)
+    {
+        if (client.Has(HubTools.Settings))
+        {
+            _view = await client.CallAsync<HubSettingsView>(HubTools.Settings);
+            _folder = _view.SharedServersFolder ?? string.Empty;
+            _flavor = _view.Flavor;
+            _autoCheck = _view.AutoCheckForHubUpdates;
+        }
+        else
+        {
+            _view = null;
+        }
+
+        if (client.Has(HubTools.BackupCategories))
+        {
+            if (_categories is null)
+            {
+                _categories = await client.CallAsync<HubBackupCategories>(HubTools.BackupCategories);
+                ResetSelection();
+            }
+        }
+        else
+        {
+            _categories = null;
+        }
+    }
+
+    private static string PinName(string setting) => setting switch
+    {
+        DeploymentSettings.ProxyListener => "Proxy listener",
+        DeploymentSettings.RouterListener => "Model Router listener",
+        DeploymentSettings.Administration => "Administration tools",
+        _ => setting,
+    };
+
+    private string CategoryLabel(SettingsCategory category) =>
+        _categories?.Categories.FirstOrDefault(c => c.Category == category)?.Label ?? category.ToString();
+
+    // ---- general --------------------------------------------------------------------------------
+
+    private Task SaveGeneralAsync() => RunAsync(async client =>
+    {
+        _generalMessage = null;
+        var arguments = new Dictionary<string, object>
+        {
+            ["shared_servers_folder"] = _folder.Trim(),
+            ["flavor"] = _flavor.ToString(),
+            ["auto_check_hub_updates"] = _autoCheck,
+        };
+        if (!string.IsNullOrWhiteSpace(_token))
+            arguments["github_token"] = _token.Trim();
+
+        _generalMessage = (await client.CallAsync<HubAdminChange>(HubTools.SetSettings, arguments)).Message;
+        _token = string.Empty;
+        await LoadAsync(client);
+    });
+
+    private Task ClearTokenAsync() => RunAsync(async client =>
+    {
+        _generalMessage = (await client.CallAsync<HubAdminChange>(HubTools.SetSettings, new { clear_github_token = true })).Message;
+        _token = string.Empty;
+        await LoadAsync(client);
+    });
+
+    // ---- switches -------------------------------------------------------------------------------
+
+    private IEnumerable<(string Title, HubSwitch[] Switches)> SwitchGroups()
+    {
+        var all = _view?.Switches ?? [];
+        var groups = new (string Title, string[] Names)[]
+        {
+            ("Administration", ["administration"]),
+            ("Agent management", ["agent_management", "agent_management_control", "agent_management_install", "agent_management_update_checks"]),
+            ("Recipes", ["recipes", "recipes_agent_edit"]),
+        };
+
+        foreach (var (title, names) in groups)
+        {
+            var members = names.Select(n => all.FirstOrDefault(s => s.Name == n)).OfType<HubSwitch>().ToArray();
+            if (members.Length > 0)
+                yield return (title, members);
+        }
+
+        // A switch a newer hub adds still shows, under its own heading.
+        var known = groups.SelectMany(g => g.Names).ToHashSet(StringComparer.Ordinal);
+        var other = all.Where(s => !known.Contains(s.Name)).ToArray();
+        if (other.Length > 0)
+            yield return ("Other", other);
+    }
+
+    private bool SwitchValue(string name) => _view?.Switches.FirstOrDefault(s => s.Name == name)?.Value ?? false;
+
+    private Task SwitchChangedAsync(HubSwitch sw, bool value)
+    {
+        if (sw.Name == "administration" && !value)
+        {
+            Ask("Turn off administration? Users signed in with a user key lose the users__, permissions__ and hub__ tools, " +
+                "and with them this console, until it is turned back on. The deployment's admin key keeps working.",
+                "Turn off", danger: true, () => SetSwitchAsync(sw, value), cancelled: () => _epoch++);
+            return Task.CompletedTask;
+        }
+
+        return SetSwitchAsync(sw, value);
+    }
+
+    private Task SetSwitchAsync(HubSwitch sw, bool value) => RunAsync(async client =>
+    {
+        _switchMessage = null;
+        try
+        {
+            var switches = new Dictionary<string, bool> { [sw.Name] = value };
+            _switchMessage = (await client.CallAsync<HubAdminChange>(HubTools.SetSettings, new { switches })).Message;
+            // A switch decides which tools are offered, this console's included.
+            await client.RefreshToolsAsync();
+            await LoadAsync(client);
+        }
+        finally
+        {
+            _epoch++;
+        }
+    });
+
+    // ---- backup ---------------------------------------------------------------------------------
+
+    private void ResetSelection()
+    {
+        _selected.Clear();
+        foreach (var category in _categories?.Categories ?? [])
+        {
+            if (category.Default)
+                _selected.Add(category.Category);
+        }
+    }
+
+    private void Toggle(SettingsCategory category, bool on)
+    {
+        if (on)
+            _selected.Add(category);
+        else
+            _selected.Remove(category);
+    }
+
+    private Task ExportAsync() => RunAsync(async client =>
+    {
+        _backupMessage = null;
+        _imported = null;
+        var chosen = _categories!.Categories.Select(c => c.Category).Where(_selected.Contains).ToArray();
+        var archive = await client.CallAsync<HubBackupArchive>(HubTools.BackupExport, new
+        {
+            categories = chosen,
+            password = string.IsNullOrEmpty(_password) ? null : _password,
+        });
+
+        try
+        {
+            await JS.InvokeVoidAsync("mcphubConsole.download", archive.FileName, archive.ContentBase64, "application/zip");
+        }
+        catch (JSException ex)
+        {
+            _backupProblem = true;
+            _backupMessage = "The hub wrote the archive, but the browser would not save it: " + ex.Message;
+            return;
+        }
+
+        _backupProblem = false;
+        _backupMessage = $"Exported {archive.Categories.Length} {(archive.Categories.Length == 1 ? "category" : "categories")} to {archive.FileName}" +
+            (archive.Encrypted ? ", encrypted with your password." : " (not encrypted: it holds no tokens or keys).");
+    });
+
+    private async Task ArchiveChosenAsync(InputFileChangeEventArgs e)
+    {
+        _backupMessage = null;
+        _imported = null;
+        CloseArchive();
+
+        var file = e.File;
+        if (file.Size > MaxArchiveBytes)
+        {
+            Fail($"{file.Name} is {file.Size / (1024.0 * 1024.0):0.#} MB; a settings archive is never that large, and the console accepts up to 32 MB.");
+            return;
+        }
+
+        string base64;
+        try
+        {
+            await using var stream = file.OpenReadStream(maxAllowedSize: MaxArchiveBytes);
+            using var buffer = new MemoryStream((int)file.Size);
+            await stream.CopyToAsync(buffer);
+            base64 = Convert.ToBase64String(buffer.GetBuffer(), 0, (int)buffer.Length);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or JSException)
+        {
+            Fail($"Could not read {file.Name}: {ex.Message}");
+            return;
+        }
+
+        await RunAsync(async client =>
+        {
+            var manifest = await client.CallAsync<SettingsArchiveManifest>(HubTools.BackupInspect, new { archive = base64 });
+            _archiveBase64 = base64;
+            _archiveName = file.Name;
+            _manifest = manifest;
+            _confirm = string.Empty;
+            _selected.Clear();
+            foreach (var category in manifest.Categories)
+                _selected.Add(category);
+        });
+    }
+
+    private void Fail(string message)
+    {
+        _backupProblem = true;
+        _backupMessage = message;
+        _fileEpoch++;
+    }
+
+    private void CloseArchive()
+    {
+        _archiveBase64 = null;
+        _archiveName = null;
+        _manifest = null;
+        _fileEpoch++;
+        ResetSelection();
+    }
+
+    private void AskRestore() => Ask(
+        "Restore " + string.Join(", ", _manifest!.Categories.Where(_selected.Contains).Select(CategoryLabel)) + $" from {_archiveName}? " +
+        "Recipes, users and grants are merged; everything else you ticked is replaced. Settings the deployment decides are put back afterwards.",
+        "Restore", danger: true, RestoreAsync);
+
+    private Task RestoreAsync() => RunAsync(async client =>
+    {
+        _backupMessage = null;
+        _imported = null;
+        var chosen = _manifest!.Categories.Where(_selected.Contains).ToArray();
+        _imported = await client.CallAsync<HubBackupImport>(HubTools.BackupImport, new
+        {
+            archive = _archiveBase64,
+            categories = chosen,
+            password = string.IsNullOrEmpty(_password) ? null : _password,
+        });
+
+        _password = string.Empty;
+        _confirm = string.Empty;
+        CloseArchive();
+
+        // Users, grants and switches may have changed, and with them what this console is offered.
+        await client.RefreshToolsAsync();
+        await LoadAsync(client);
+    });
+
+    // ---- confirm --------------------------------------------------------------------------------
+
+    private void Ask(string question, string label, bool danger, Func<Task> action, Action? cancelled = null)
+    {
+        _question = question;
+        _confirmLabel = label;
+        _danger = danger;
+        _pending = action;
+        _cancelled = cancelled;
+    }
+
+    private async Task ConfirmAsync()
+    {
+        var action = _pending;
+        _question = null;
+        _pending = null;
+        _cancelled = null;
+        if (action is not null)
+            await action();
+    }
+
+    private void CancelConfirm()
+    {
+        _cancelled?.Invoke();
+        _question = null;
+        _pending = null;
+        _cancelled = null;
+    }
+}
